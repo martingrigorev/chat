@@ -48,10 +48,23 @@ export const SecurityPanel: React.FC<SecurityPanelProps> = ({ lang }) => {
   const webAuthnSupported =
     typeof window !== 'undefined' && window.isSecureContext && browserSupportsWebAuthn();
 
+  const syncPasskeyFlag = (next: SecurityStatusDTO) => {
+    try {
+      if (next.passkeys && next.passkeys.length > 0) {
+        localStorage.setItem('chat_has_passkey', '1');
+      } else {
+        localStorage.removeItem('chat_has_passkey');
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const loadStatus = useCallback(async () => {
     try {
       const data = await apiFetch<SecurityStatusDTO>('/api/security/status');
       setStatus(data);
+      syncPasskeyFlag(data);
     } catch (err) {
       setNotice({ text: (err as Error).message, err: true });
     } finally {
@@ -180,6 +193,7 @@ export const SecurityPanel: React.FC<SecurityPanelProps> = ({ lang }) => {
         }
       );
       setStatus(verifyRes.status);
+      syncPasskeyFlag(verifyRes.status);
       setNotice({ text: t(lang, 'saved') });
     } catch (err) {
       const msg = (err as Error).message || 'Error';
@@ -200,6 +214,7 @@ export const SecurityPanel: React.FC<SecurityPanelProps> = ({ lang }) => {
         { method: 'DELETE' }
       );
       setStatus(res.status);
+      syncPasskeyFlag(res.status);
     } catch (err) {
       setNotice({ text: (err as Error).message, err: true });
     } finally {

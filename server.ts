@@ -19,6 +19,7 @@ import {
 } from './server/db.ts';
 import {
   buildStructuredRelativePath,
+  buildThumbnailRelativePath,
   clearTempCache,
   DATA_DIR,
   ensureStorageStructure,
@@ -339,11 +340,18 @@ function serializeUser(row: AuthUserRow): UserDTO {
   };
 }
 
+function buildThumbUrl(fileId: string | null | undefined, hasThumb: boolean): string | null {
+  if (!fileId || !hasThumb) return null;
+  const exp = Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60; // 7 days
+  const sig = signFileId(fileId, exp);
+  return `/api/files/${encodeURIComponent(fileId)}?thumb=1&exp=${exp}&sig=${sig}`;
+}
+
 function serializeFile(fileId: string | null): FileAttachmentDTO | null {
   if (!fileId) return null;
   const f = db
     .prepare(
-      'SELECT id, category, original_name, mime_type, size_bytes, duration_sec, width, height FROM files WHERE id = ?'
+      'SELECT id, category, original_name, mime_type, size_bytes, duration_sec, width, height, thumb_path FROM files WHERE id = ?'
     )
     .get(fileId) as
     | {
@@ -355,6 +363,7 @@ function serializeFile(fileId: string | null): FileAttachmentDTO | null {
         duration_sec: number | null;
         width: number | null;
         height: number | null;
+        thumb_path: string | null;
       }
     | undefined;
   if (!f) return null;
@@ -368,6 +377,7 @@ function serializeFile(fileId: string | null): FileAttachmentDTO | null {
     width: f.width,
     height: f.height,
     url: buildFileUrl(f.id)!,
+    thumbUrl: buildThumbUrl(f.id, Boolean(f.thumb_path)),
   };
 }
 
@@ -647,11 +657,12 @@ function deleteOrphanFile(fileId: string | null | undefined): void {
   const usedChat = db.prepare('SELECT 1 FROM chats WHERE avatar_file_id = ? LIMIT 1').get(fileId);
   if (usedMsg || usedUser || usedChat) return;
 
-  const f = db.prepare('SELECT storage_path FROM files WHERE id = ?').get(fileId) as
-    | { storage_path: string }
+  const f = db.prepare('SELECT storage_path, thumb_path FROM files WHERE id = ?').get(fileId) as
+    | { storage_path: string; thumb_path: string | null }
     | undefined;
   if (f) {
     removeStoredFile(f.storage_path);
+    removeStoredFile(f.thumb_path);
     db.prepare('DELETE FROM files WHERE id = ?').run(fileId);
   }
 }
@@ -662,8 +673,58 @@ app.set('trust proxy', true);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 
-// Security headers (no X-Frame-Options so AI Studio preview iframe works seamlessly)
-app.use((_req, res, next) => {
+// CORS middleware for Capacitor Android APK (https://localhost, capacitor://localhost) and Electron clients
+const BUILTIN_APP_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'ionic://localhost',
+  'app://-',
+]);
+const EXTRA_ALLOWED_ORIGINS = new Set(
+  [
+    process.env.PUBLIC_ORIGIN || '',
+    ...(process.env.ALLOWED_ORIGINS || '').split(','),
+  ]
+    .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
+    .filter(Boolean)
+);
+
+function isOriginAllowed(origin: string | undefined, req: Request): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().replace(/\/+$/, '').toLowerCase();
+  if (BUILTIN_APP_ORIGINS.has(normalized) || EXTRA_ALLOWED_ORIGINS.has(normalized)) {
+    return true;
+  }
+  try {
+    const u = new URL(origin);
+    const originHost = u.host.toLowerCase();
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (originHost === expectedHost) return true;
+    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && isOriginAllowed(origin, req)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   next();
@@ -682,7 +743,7 @@ const upload = multer({
   }),
   limits: {
     fileSize: MAX_UPLOAD_BYTES,
-    files: 1,
+    files: 2,
   },
 });
 
@@ -2176,9 +2237,19 @@ app.post('/api/chats/:chatId/read', requireAuth, (req: AuthedRequest, res) => {
 });
 
 // ---------- Structured File Upload & Range Streaming ----------
-app.post('/api/files/upload', requireAuth, upload.single('file'), (req: AuthedRequest, res) => {
-  const file = req.file;
+const uploadFields = upload.fields([
+  { name: 'file', maxCount: 1 },
+  { name: 'thumb', maxCount: 1 },
+]);
+
+app.post('/api/files/upload', requireAuth, uploadFields, (req: AuthedRequest, res) => {
+  const filesMap = req.files as Record<string, Express.Multer.File[]> | undefined;
+  const file = filesMap?.file?.[0];
+  const thumbFile = filesMap?.thumb?.[0];
   if (!file) {
+    if (thumbFile?.path && fs.existsSync(thumbFile.path)) {
+      try { fs.unlinkSync(thumbFile.path); } catch { /* ignore */ }
+    }
     res.status(400).json({ error: 'Файл не передан' });
     return;
   }
@@ -2207,18 +2278,33 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), (req: AuthedRe
     const { fileId, relPath, absPath } = buildStructuredRelativePath(category, ext, req.user!.id);
     fs.renameSync(file.path, absPath);
 
+    let thumbRelPath: string | null = null;
+    if (thumbFile && category === 'images') {
+      try {
+        const thumbExt = sanitizeExtension(thumbFile.originalname, (thumbFile.mimetype || 'image/jpeg').toLowerCase());
+        const t = buildThumbnailRelativePath(fileId, thumbExt === '.webp' || thumbExt === '.png' ? thumbExt : '.jpg');
+        fs.renameSync(thumbFile.path, t.absPath);
+        thumbRelPath = t.relPath;
+      } catch {
+        try { if (thumbFile.path && fs.existsSync(thumbFile.path)) fs.unlinkSync(thumbFile.path); } catch { /* ignore */ }
+      }
+    } else if (thumbFile?.path && fs.existsSync(thumbFile.path)) {
+      try { fs.unlinkSync(thumbFile.path); } catch { /* ignore */ }
+    }
+
     const durationSec = req.body?.durationSec ? Number(req.body.durationSec) : null;
     const width = req.body?.width ? Number(req.body.width) : null;
     const height = req.body?.height ? Number(req.body.height) : null;
 
     db.prepare(
-      `INSERT INTO files (id, uploader_id, category, storage_path, original_name, mime_type, size_bytes, duration_sec, width, height, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO files (id, uploader_id, category, storage_path, thumb_path, original_name, mime_type, size_bytes, duration_sec, width, height, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       fileId,
       req.user!.id,
       category,
       relPath,
+      thumbRelPath,
       String(file.originalname || `file${ext}`).slice(0, 200),
       safeMime,
       file.size,
@@ -2233,6 +2319,7 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), (req: AuthedRe
   } catch (err) {
     try {
       if (file.path && fs.existsSync(file.path)) fs.unlinkSync(file.path);
+      if (thumbFile?.path && fs.existsSync(thumbFile.path)) fs.unlinkSync(thumbFile.path);
     } catch {
       // ignore
     }
@@ -2253,12 +2340,13 @@ app.get('/api/files/:id', (req: AuthedRequest, res) => {
   }
 
   const row = db
-    .prepare('SELECT id, category, storage_path, original_name, mime_type, size_bytes FROM files WHERE id = ?')
+    .prepare('SELECT id, category, storage_path, thumb_path, original_name, mime_type, size_bytes FROM files WHERE id = ?')
     .get(fileId) as
     | {
         id: string;
         category: FileCategory;
         storage_path: string;
+        thumb_path: string | null;
         original_name: string;
         mime_type: string;
         size_bytes: number;
@@ -2269,9 +2357,28 @@ app.get('/api/files/:id', (req: AuthedRequest, res) => {
     return;
   }
 
+  const wantThumb = req.query.thumb === '1' && Boolean(row.thumb_path);
+  let targetRelPath = row.storage_path;
+  let targetMime = row.mime_type || 'application/octet-stream';
+  if (wantThumb && row.thumb_path) {
+    try {
+      const candidate = resolveSafeDataPath(row.thumb_path);
+      if (fs.existsSync(candidate)) {
+        targetRelPath = row.thumb_path;
+        targetMime = row.thumb_path.endsWith('.webp')
+          ? 'image/webp'
+          : row.thumb_path.endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg';
+      }
+    } catch {
+      // fallback to full file
+    }
+  }
+
   let absPath: string;
   try {
-    absPath = resolveSafeDataPath(row.storage_path);
+    absPath = resolveSafeDataPath(targetRelPath);
   } catch {
     res.status(400).json({ error: 'Некорректный путь' });
     return;
@@ -2284,7 +2391,7 @@ app.get('/api/files/:id', (req: AuthedRequest, res) => {
 
   const stat = fs.statSync(absPath);
   const total = stat.size;
-  const etag = `"${row.id}-${total}"`;
+  const etag = `"${row.id}-${wantThumb && targetRelPath !== row.storage_path ? 't-' : ''}${total}"`;
   if (req.headers['if-none-match'] === etag) {
     res.status(304).end();
     return;
@@ -2293,7 +2400,7 @@ app.get('/api/files/:id', (req: AuthedRequest, res) => {
   res.setHeader('ETag', etag);
   res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
+  res.setHeader('Content-Type', targetMime);
 
   if (row.category === 'files' || req.query.download === '1') {
     const safeName = encodeURIComponent(row.original_name.replace(/[\r\n"]/g, '_'));

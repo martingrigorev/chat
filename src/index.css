@@ -47,6 +47,50 @@
   color-scheme: light;
 }
 
+/* ===== 1b. Capuccino (Warm Light Coffee / Latte & Crema) ===== */
+[data-theme="capuccino"] {
+  --bg-sidebar: #faf5ee;
+  --bg-main: #eee2d3;
+  --bg-header: #f7efe4;
+  --bg-composer: #f7efe4;
+  --bg-input: #efe4d6;
+  --bg-hover: #f0e6d8;
+  --bg-active-chat: #9c6644;
+  --bg-active-chat-muted: #ebdac5;
+  --bg-modal: #fcf8f2;
+  --bg-menu: #fffaf4;
+  --bg-bubble-in: #fffcf8;
+  --bg-bubble-out: #f3e0c8;
+  --bg-bubble-system: rgba(92, 61, 40, 0.36);
+  --bg-date-pill: rgba(92, 61, 40, 0.34);
+  --bg-reaction: rgba(156, 102, 68, 0.14);
+  --bg-reaction-active: rgba(156, 102, 68, 0.28);
+  --text-primary: #33251c;
+  --text-secondary: #6e5747;
+  --text-muted: #937b69;
+  --text-on-accent: #fffaf4;
+  --text-active-chat: #fffaf4;
+  --text-bubble-in: #33251c;
+  --text-bubble-out: #2c1e15;
+  --text-bubble-system: #fffaf4;
+  --text-time-in: #8b7361;
+  --text-time-out: #7f5539;
+  --accent: #9c6644;
+  --accent-hover: #835234;
+  --accent-soft: rgba(156, 102, 68, 0.14);
+  --danger: #c74a3a;
+  --success: #5d8452;
+  --warning: #b87a24;
+  --border: #e2d2be;
+  --border-subtle: rgba(74, 48, 30, 0.08);
+  --shadow-menu: 0 10px 30px rgba(74, 48, 30, 0.14);
+  --shadow-bubble: 0 1px 2px rgba(74, 48, 30, 0.12);
+  --wallpaper-pattern: rgba(156, 102, 68, 0.11);
+  --wallpaper-grad-a: #eee2d3;
+  --wallpaper-grad-b: #e3d2bc;
+  color-scheme: light;
+}
+
 /* ===== 2. Dark (Telegram Night) ===== */
 [data-theme="dark"] {
   --bg-sidebar: #17212b;

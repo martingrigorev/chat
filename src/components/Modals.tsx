@@ -17,11 +17,19 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatDTO, StorageStatsDTO, ThemeId, UserDTO, UserRole } from '../../shared/types';
-import { apiFetch, getServerBaseUrl, setServerBaseUrl, uploadFileWithProgress } from '../lib/api';
+import {
+  apiFetch,
+  getServerBaseUrl,
+  normalizeServerUrl,
+  setServerBaseUrl,
+  testServerConnection,
+  uploadFileWithProgress,
+} from '../lib/api';
 import { formatBytes, formatLastSeen } from '../lib/format';
 import { LANG_NAMES, t, type Lang } from '../lib/i18n';
 import {
   isSoundEnabled,
+  playNotificationSound,
   requestNotificationPermission,
   setSoundEnabled,
 } from '../lib/notifications';
@@ -75,7 +83,7 @@ const ModalShell: React.FC<{ title: string; onClose: () => void; children: React
           <X className="h-5 w-5" />
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto chat-scroll p-5">{children}</div>
+      <div className="flex-1 overflow-y-auto overflow-x-hidden chat-scroll p-4 sm:p-5">{children}</div>
     </div>
   </div>
 );
@@ -514,6 +522,7 @@ export const ProfileModal: React.FC<{
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
   const [serverUrl, setServerUrl] = useState(getServerBaseUrl());
+  const [serverChecking, setServerChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; err?: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -609,7 +618,7 @@ export const ProfileModal: React.FC<{
               setTab(item.id);
               setNotice(null);
             }}
-            className="rounded-lg py-1.5 px-1 text-xs font-semibold truncate transition-colors"
+            className="min-w-0 rounded-lg py-1.5 px-1 text-[11px] sm:text-xs font-semibold truncate transition-colors"
             style={{
               backgroundColor: tab === item.id ? 'var(--bg-modal)' : 'transparent',
               color: tab === item.id ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -756,6 +765,7 @@ export const ProfileModal: React.FC<{
               const next = !sound;
               setSound(next);
               setSoundEnabled(next);
+              if (next) playNotificationSound({ force: true });
             }}
           />
 
@@ -785,26 +795,63 @@ export const ProfileModal: React.FC<{
             </div>
             <div className="flex gap-2">
               <input
-                type="url"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder={t(lang, 'serverDefault')}
-                className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                onChange={(e) => {
+                  setServerUrl(e.target.value);
+                  setNotice(null);
+                }}
+                placeholder="https://chat.martinbender.netcraze.pro"
+                className="flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
                 style={{ backgroundColor: 'var(--bg-modal)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
               />
               <button
                 type="button"
-                onClick={() => {
-                  setServerBaseUrl(serverUrl);
-                  window.chatDesktop?.setServerUrl?.(serverUrl.trim());
-                  setNotice({ text: t(lang, 'saved') });
+                disabled={serverChecking}
+                onClick={async () => {
+                  setNotice(null);
+                  const trimmed = serverUrl.trim();
+                  if (!trimmed) {
+                    setServerBaseUrl('');
+                    window.chatDesktop?.setServerUrl?.('');
+                    setNotice({ text: t(lang, 'saved') });
+                    return;
+                  }
+                  const normalized = normalizeServerUrl(trimmed);
+                  setServerUrl(normalized);
+                  setServerChecking(true);
+                  try {
+                    const check = await testServerConnection(normalized);
+                    if (!check.ok) {
+                      setNotice({ text: check.error || 'Failed to connect', err: true });
+                      return;
+                    }
+                    setServerBaseUrl(check.normalizedUrl);
+                    window.chatDesktop?.setServerUrl?.(check.normalizedUrl);
+                    setNotice({ text: `${t(lang, 'saved')}: ${check.normalizedUrl}` });
+                  } finally {
+                    setServerChecking(false);
+                  }
                 }}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium"
+                className="flex shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-60"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
               >
+                {serverChecking && <Loader2 className="h-3 w-3 animate-spin" />}
                 {t(lang, 'ok')}
               </button>
             </div>
+            {notice && tab === 'chat' && (
+              <div
+                className="mt-1.5 text-[11px] font-medium break-words"
+                style={{ color: notice.err ? 'var(--danger)' : 'var(--success)' }}
+              >
+                {notice.text}
+              </div>
+            )}
           </div>
 
           <PWAInstallButton lang={lang} fullWidth />

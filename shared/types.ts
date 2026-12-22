@@ -2,7 +2,7 @@ export type UserRole = 'admin' | 'user';
 export type ChatType = 'direct' | 'group';
 export type MessageType = 'text' | 'image' | 'file' | 'voice' | 'video_note' | 'system';
 export type SendStatus = 'queued' | 'sending' | 'sent' | 'read' | 'failed';
-export type ThemeId = 'light' | 'dark' | 'coffee' | 'dracula' | 'monokai' | 'nord' | 'midnight';
+export type ThemeId = 'light' | 'capuccino' | 'dark' | 'coffee' | 'dracula' | 'monokai' | 'nord' | 'midnight';
 
 export interface UserDTO {
   id: string;
@@ -27,6 +27,7 @@ export interface FileAttachmentDTO {
   width: number | null;
   height: number | null;
   url: string;
+  thumbUrl?: string | null;
 }
 
 export interface ReactionSummary {

@@ -1,16 +1,55 @@
 const SERVER_URL_KEY = 'chat_server_url';
+const AUTH_TOKEN_KEY = 'chat_auth_token';
 
-let authTokenInMemory: string | null = null;
+export function normalizeServerUrl(raw: string): string {
+  let clean = raw.trim();
+  if (!clean) return '';
+  // Remove whitespace inside URL and trailing slashes
+  clean = clean.replace(/\s+/g, '');
+  if (!/^https?:\/\//i.test(clean)) {
+    const isLocalHost =
+      /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?(\/|$)/i.test(
+        clean
+      );
+    clean = `${isLocalHost ? 'http' : 'https'}://${clean}`;
+  }
+  clean = clean.replace(/\/+$/, '');
+  clean = clean.replace(/\/api$/i, '');
+  clean = clean.replace(/\/+$/, '');
+  return clean;
+}
+
 let serverBaseUrl: string = (() => {
   try {
-    return (localStorage.getItem(SERVER_URL_KEY) || '').replace(/\/+$/, '');
+    return normalizeServerUrl(localStorage.getItem(SERVER_URL_KEY) || '');
   } catch {
     return '';
   }
 })();
 
+let authTokenInMemory: string | null = (() => {
+  try {
+    // Restore persisted Bearer token when connecting to a remote server (e.g. Android APK)
+    if (serverBaseUrl) {
+      return localStorage.getItem(AUTH_TOKEN_KEY);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+})();
+
 export function setAuthToken(token: string | null): void {
   authTokenInMemory = token;
+  try {
+    if (token && serverBaseUrl) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+    } else if (!token) {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getAuthToken(): string | null {
@@ -21,8 +60,16 @@ export function getServerBaseUrl(): string {
   return serverBaseUrl;
 }
 
-export function setServerBaseUrl(url: string): void {
-  const clean = url.trim().replace(/\/+$/, '');
+export function setServerBaseUrl(url: string): string {
+  const clean = normalizeServerUrl(url);
+  if (clean !== serverBaseUrl) {
+    authTokenInMemory = null;
+    try {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+  }
   serverBaseUrl = clean;
   try {
     if (clean) localStorage.setItem(SERVER_URL_KEY, clean);
@@ -30,6 +77,7 @@ export function setServerBaseUrl(url: string): void {
   } catch {
     // ignore
   }
+  return clean;
 }
 
 export function resolveApiUrl(path: string): string {
@@ -56,6 +104,47 @@ export class ApiError extends Error {
   }
 }
 
+function buildNetworkErrorMessage(targetUrl: string): string {
+  return `Нет соединения с сервером (${targetUrl}). Проверьте адрес (HTTPS), CORS и что сервер обновлён.`;
+}
+
+export async function testServerConnection(
+  rawUrl: string
+): Promise<{ ok: boolean; normalizedUrl: string; error?: string }> {
+  const normalizedUrl = normalizeServerUrl(rawUrl);
+  const checkUrl = normalizedUrl ? `${normalizedUrl}/api/health` : '/api/health';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch(checkUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'ChatApp' },
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        normalizedUrl,
+        error: `Сервер ответил ошибкой (${res.status})`,
+      };
+    }
+    return { ok: true, normalizedUrl };
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      ok: false,
+      normalizedUrl,
+      error: isAbort
+        ? `Таймаут подключения (${normalizedUrl || window.location.origin})`
+        : buildNetworkErrorMessage(normalizedUrl || window.location.origin),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
@@ -69,11 +158,20 @@ export async function apiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(resolveApiUrl(path), {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  const targetUrl = resolveApiUrl(path);
+  let res: Response;
+  try {
+    res = await fetch(targetUrl, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch (err) {
+    if (err instanceof TypeError || /failed to fetch|network/i.test((err as Error)?.message || '')) {
+      throw new ApiError(buildNetworkErrorMessage(serverBaseUrl || window.location.origin), 0);
+    }
+    throw err;
+  }
 
   const contentType = res.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await res.json() : await res.text();
@@ -92,7 +190,13 @@ export async function apiFetch<T = unknown>(
 export function uploadFileWithProgress<T = unknown>(
   file: Blob,
   filename: string,
-  metadata: { category?: string; durationSec?: number; width?: number; height?: number },
+  metadata: {
+    category?: string;
+    durationSec?: number;
+    width?: number;
+    height?: number;
+    thumbBlob?: Blob;
+  },
   onProgress?: (pct: number) => void
 ): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -133,6 +237,9 @@ export function uploadFileWithProgress<T = unknown>(
 
     const form = new FormData();
     form.append('file', file, filename);
+    if (metadata.thumbBlob) {
+      form.append('thumb', metadata.thumbBlob, 'thumb.jpg');
+    }
     if (metadata.category) form.append('category', metadata.category);
     if (metadata.durationSec != null) form.append('durationSec', String(metadata.durationSec));
     if (metadata.width != null) form.append('width', String(metadata.width));

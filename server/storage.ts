@@ -82,6 +82,22 @@ export function buildStructuredRelativePath(
   return { fileId, relPath, absPath };
 }
 
+export function buildThumbnailRelativePath(
+  fileId: string,
+  ext = '.jpg'
+): { relPath: string; absPath: string } {
+  const now = new Date();
+  const year = String(now.getUTCFullYear());
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const safeExt = /^\.[a-z0-9]{1,8}$/i.test(ext) ? ext.toLowerCase() : '.jpg';
+  const relDir = path.join('cache', 'thumbnails', year, month);
+  const absDir = path.join(DATA_DIR, relDir);
+  fs.mkdirSync(absDir, { recursive: true });
+  const relPath = path.join(relDir, `${fileId}${safeExt}`).replace(/\\/g, '/');
+  const absPath = resolveSafeDataPath(relPath);
+  return { relPath, absPath };
+}
+
 export function resolveSafeDataPath(relPath: string): string {
   const normalized = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
   const resolved = path.resolve(DATA_DIR, normalized);

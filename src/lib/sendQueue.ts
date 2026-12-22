@@ -9,6 +9,8 @@ export interface OutboxItem {
   text: string;
   replyToId: number | null;
   fileBlob?: Blob;
+  thumbBlob?: Blob;
+  previewDataUrl?: string;
   fileName?: string;
   fileCategory?: 'images' | 'voice' | 'video' | 'files';
   fileMimeType?: string;
@@ -91,9 +93,11 @@ export function attachQueueCallbacks(cb: QueueCallbacks | null): void {
 
 export function makeOptimisticMessage(item: OutboxItem, me: UserDTO, replyTo: MessageDTO['replyTo'] = null): MessageDTO {
   const localPreviewUrl =
-    item.fileBlob && (item.type === 'image' || item.type === 'voice' || item.type === 'video_note')
-      ? URL.createObjectURL(item.fileBlob)
-      : undefined;
+    item.type === 'image' && item.previewDataUrl
+      ? item.previewDataUrl
+      : item.fileBlob && (item.type === 'image' || item.type === 'voice' || item.type === 'video_note')
+        ? URL.createObjectURL(item.fileBlob)
+        : undefined;
 
   return {
     id: -Math.abs(item.createdAt % 1_000_000_000) - Math.floor(Math.random() * 1000),
@@ -119,6 +123,7 @@ export function makeOptimisticMessage(item: OutboxItem, me: UserDTO, replyTo: Me
           width: item.width ?? null,
           height: item.height ?? null,
           url: localPreviewUrl || '',
+          thumbUrl: localPreviewUrl || null,
         }
       : null,
     reactions: [],
@@ -188,6 +193,7 @@ export async function flushSendQueue(): Promise<void> {
               durationSec: item.durationSec,
               width: item.width,
               height: item.height,
+              thumbBlob: item.thumbBlob,
             },
             (pct) => {
               activeCallbacks?.onStatusChange(item.clientId, item.chatId, {

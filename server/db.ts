@@ -156,6 +156,12 @@ export function initSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_backup_codes_user ON totp_backup_codes(user_id);
     CREATE INDEX IF NOT EXISTS idx_auth_challenges_expires ON auth_challenges(expires_at);
   `);
+
+  // Safe idempotent migration: thumbnail cache path on files table
+  const fileCols = db.prepare('PRAGMA table_info(files)').all() as Array<{ name: string }>;
+  if (!fileCols.some((c) => c.name === 'thumb_path')) {
+    db.exec('ALTER TABLE files ADD COLUMN thumb_path TEXT');
+  }
 }
 
 // ---------- Password Hashing (scrypt + random salt + timingSafeEqual) ----------

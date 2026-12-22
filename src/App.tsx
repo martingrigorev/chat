@@ -6,6 +6,8 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -58,6 +60,7 @@ import { LANG_LABELS, t, type Lang } from './lib/i18n';
 import {
   playNotificationSound,
   sendSystemNotification,
+  unlockNotificationAudio,
   updateUnreadBadge,
 } from './lib/notifications';
 import {
@@ -70,6 +73,7 @@ import {
   retryQueuedMessage,
   type OutboxItem,
 } from './lib/sendQueue';
+import { prepareImageForUpload } from './lib/imagePrep';
 import { loadSettings, saveAndApplySettings, type AppSettings } from './lib/settings';
 import { applyTheme, getSavedTheme } from './lib/themes';
 import { AuthScreen } from './components/AuthScreen';
@@ -90,6 +94,17 @@ interface ToastNotification {
   body: string;
   chatId?: string;
   variant?: 'info' | 'error';
+}
+
+interface LightboxItem {
+  fullUrl: string;
+  thumbUrl?: string;
+  name?: string;
+}
+
+interface LightboxState {
+  items: LightboxItem[];
+  index: number;
 }
 
 function getPreviewText(msg: MessageDTO | null, showSender: boolean, lang: Lang): string {
@@ -164,7 +179,7 @@ export default function App() {
   const [showProfile, setShowProfile] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [confirmClearChatId, setConfirmClearChatId] = useState<string | null>(null);
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
 
   const [contextMenu, setContextMenu] = useState<{ msg: MessageDTO; x: number; y: number } | null>(null);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
@@ -200,9 +215,18 @@ export default function App() {
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    const onFirstGesture = () => {
+      unlockNotificationAudio();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { passive: true });
+    window.addEventListener('keydown', onFirstGesture, { passive: true });
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('touchstart', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
     };
   }, []);
 
@@ -238,7 +262,19 @@ export default function App() {
         setEmojiOpen(false);
         setChatMenuOpen(false);
         setFabMenuOpen(false);
-        setLightboxUrl(null);
+        setLightbox(null);
+      } else if (e.key === 'ArrowLeft') {
+        setLightbox((prev) =>
+          prev && prev.items.length > 1
+            ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
+            : prev
+        );
+      } else if (e.key === 'ArrowRight') {
+        setLightbox((prev) =>
+          prev && prev.items.length > 1
+            ? { ...prev, index: (prev.index + 1) % prev.items.length }
+            : prev
+        );
       }
     };
     window.addEventListener('keydown', onKey);
@@ -540,6 +576,7 @@ export default function App() {
             return { ...prev, [msg.chatId]: nextCm };
           });
 
+          const existingChat = chatsRef.current.find((c) => c.id === msg.chatId);
           setChats((prev) => {
             const idx = prev.findIndex((c) => c.id === msg.chatId);
             if (idx === -1) {
@@ -556,21 +593,27 @@ export default function App() {
             };
             const next = [updated, ...prev.filter((c) => c.id !== msg.chatId)];
             if (meRef.current) void cacheChats(meRef.current.id, next);
-
-            if (!isMine && msg.type !== 'system' && !existing.muted) {
-              const title = existing.type === 'group' ? existing.title : msg.senderName;
-              const body = getPreviewText(msg, existing.type === 'group', langRef.current);
-              if (!isActive || document.hidden) {
-                playNotificationSound();
-                sendSystemNotification(title, body, msg.chatId, (targetId) => {
-                  setActiveChatId(targetId);
-                  void openChatMessages(targetId);
-                });
-              }
-              if (!isActive) pushToast({ title, body, chatId: msg.chatId, variant: 'info' });
-            }
             return next;
           });
+
+          if (!isMine && msg.type !== 'system' && !existingChat?.muted) {
+            const isGroup = existingChat?.type === 'group';
+            const title = existingChat
+              ? isGroup
+                ? existingChat.title
+                : msg.senderName
+              : msg.senderName;
+            const body = getPreviewText(msg, isGroup, langRef.current);
+            // Play short water-bloop sound across ALL unmuted chats (including the active open chat)
+            playNotificationSound();
+            if (!isActive || document.hidden) {
+              sendSystemNotification(title, body, msg.chatId, (targetId) => {
+                setActiveChatId(targetId);
+                void openChatMessages(targetId);
+              });
+            }
+            if (!isActive) pushToast({ title, body, chatId: msg.chatId, variant: 'info' });
+          }
 
           if (isActive && !isMine && !document.hidden) void markChatRead(msg.chatId, msg.id);
         } else if (evtType === 'message:updated') {
@@ -787,28 +830,63 @@ export default function App() {
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file || !activeChatId || !me) return;
-    const isImg = file.type.startsWith('image/');
-    const clientId = crypto.randomUUID();
-    const item: OutboxItem = {
-      clientId,
-      chatId: activeChatId,
-      type: isImg ? 'image' : 'file',
-      text: draft.trim(),
-      replyToId: replyTo?.id && replyTo.id > 0 ? replyTo.id : null,
-      fileBlob: file,
-      fileName: file.name,
-      fileCategory: isImg ? 'images' : 'files',
-      fileMimeType: file.type || 'application/octet-stream',
-      createdAt: Date.now(),
-      attempts: 0,
-    };
+    if (files.length === 0 || !activeChatId || !me) return;
+
+    const captionText = draft.trim();
+    const replyTargetId = replyTo?.id && replyTo.id > 0 ? replyTo.id : null;
     setDraft('');
     setReplyTo(null);
-    setMessagesByChat((prev) => ({ ...prev, [activeChatId]: [...(prev[activeChatId] || []), makeOptimisticMessage(item, me)] }));
-    await enqueueMessage(item);
+
+    const baseTime = Date.now();
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      const isImg = file.type.startsWith('image/');
+      const clientId = crypto.randomUUID();
+
+      let item: OutboxItem;
+      if (isImg) {
+        const prepared = await prepareImageForUpload(file);
+        item = {
+          clientId,
+          chatId: activeChatId,
+          type: 'image',
+          text: i === 0 ? captionText : '',
+          replyToId: i === 0 ? replyTargetId : null,
+          fileBlob: prepared.optimizedBlob,
+          thumbBlob: prepared.thumbnailBlob,
+          previewDataUrl: prepared.previewDataUrl,
+          fileName: prepared.fileName,
+          fileCategory: 'images',
+          fileMimeType: prepared.mimeType,
+          width: prepared.width,
+          height: prepared.height,
+          createdAt: baseTime + i,
+          attempts: 0,
+        };
+      } else {
+        item = {
+          clientId,
+          chatId: activeChatId,
+          type: 'file',
+          text: i === 0 ? captionText : '',
+          replyToId: i === 0 ? replyTargetId : null,
+          fileBlob: file,
+          fileName: file.name,
+          fileCategory: 'files',
+          fileMimeType: file.type || 'application/octet-stream',
+          createdAt: baseTime + i,
+          attempts: 0,
+        };
+      }
+
+      setMessagesByChat((prev) => ({
+        ...prev,
+        [activeChatId]: [...(prev[activeChatId] || []), makeOptimisticMessage(item, me)],
+      }));
+      await enqueueMessage(item);
+    }
   };
 
   const handleRecordedMedia = async (blob: Blob, durationSec: number, mimeType: string) => {
@@ -1011,31 +1089,33 @@ export default function App() {
       {/* ===== SIDEBAR ===== */}
       <aside
         className={`flex h-full flex-col border-r shrink-0 relative ${
-          activeChatId ? 'hidden md:flex md:w-[320px] lg:w-[340px]' : 'flex w-full md:w-[320px] lg:w-[340px]'
+          activeChatId ? 'hidden md:flex md:w-[clamp(300px,22rem,360px)]' : 'flex w-full md:w-[clamp(300px,22rem,360px)]'
         }`}
         style={{ backgroundColor: 'var(--bg-sidebar)', borderColor: 'var(--border)' }}
       >
         {/* Minimal Sidebar Header */}
         <header
-          className="flex h-13 items-center gap-1.5 px-2.5 shrink-0 pt-safe border-b"
+          className="pt-safe shrink-0 border-b"
           style={{ backgroundColor: 'var(--bg-header)', borderColor: 'var(--border-subtle)' }}
         >
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-            style={{ color: 'var(--text-secondary)' }}
-            aria-label={t(lang, 'menu')}
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+          <div className="flex h-13 items-center gap-1.5 px-2.5">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+              style={{ color: 'var(--text-secondary)' }}
+              aria-label={t(lang, 'menu')}
+            >
+              <Menu className="h-5 w-5" />
+            </button>
 
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <ChatLogo size={24} className="shrink-0" />
-            <span className="text-base font-bold tracking-tight truncate">Chat</span>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <ChatLogo size={24} className="shrink-0" />
+              <span className="text-base font-bold tracking-tight truncate">Chat</span>
+            </div>
+
+            <ThemeSelector theme={theme} onChange={setTheme} lang={lang} compact />
           </div>
-
-          <ThemeSelector theme={theme} onChange={setTheme} lang={lang} compact />
         </header>
 
         {/* Offline / Queue Bar */}
@@ -1080,7 +1160,7 @@ export default function App() {
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center border-b px-1.5 shrink-0 overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
+        <div className="grid grid-cols-4 border-b px-1 shrink-0" style={{ borderColor: 'var(--border)' }}>
           {(
             [
               { id: 'all', label: t(lang, 'all') },
@@ -1095,13 +1175,13 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setSidebarTab(tab.id)}
-                className="relative px-2.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
+                className="relative min-w-0 px-1 py-2 text-[11px] sm:text-xs font-semibold truncate text-center"
                 style={{ color: active ? 'var(--accent)' : 'var(--text-secondary)' }}
               >
                 {tab.label}
                 {active && (
                   <span
-                    className="absolute bottom-0 left-2 right-2 h-[2.5px] rounded-t-full"
+                    className="absolute bottom-0 left-1.5 right-1.5 h-[2.5px] rounded-t-full"
                     style={{ backgroundColor: 'var(--accent)' }}
                   />
                 )}
@@ -1290,116 +1370,118 @@ export default function App() {
           <>
             {/* Minimal Chat Header */}
             <header
-              className="flex h-13 items-center gap-1.5 px-2 sm:px-3 border-b shrink-0 pt-safe z-20"
+              className="pt-safe border-b shrink-0 z-20"
               style={{ backgroundColor: 'var(--bg-header)', borderColor: 'var(--border)' }}
             >
-              <button
-                type="button"
-                onClick={() => setActiveChatId(null)}
-                className="flex md:hidden h-9 w-9 shrink-0 items-center justify-center rounded-full"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <ArrowLeft className="h-5 w-5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowChatInfo(true)}
-                className="flex flex-1 items-center gap-2.5 min-w-0 text-left py-1"
-              >
-                <Avatar
-                  name={activeChat.title}
-                  color={activeChat.avatarColor}
-                  src={activeChat.avatarUrl}
-                  size={36}
-                  online={activeChat.peerUser?.online}
-                />
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold leading-tight">{activeChat.title}</div>
-                  <div
-                    className="truncate text-[11px] leading-tight mt-0.5"
-                    style={{ color: activeTypingText || activeChat.peerUser?.online ? 'var(--accent)' : 'var(--text-secondary)' }}
-                  >
-                    {activeTypingText
-                      ? activeTypingText
-                      : activeChat.type === 'group'
-                        ? `${activeChat.members.length}`
-                        : activeChat.peerUser
-                          ? formatLastSeen(activeChat.peerUser.online, activeChat.peerUser.lastSeenAt, lang)
-                          : ''}
-                  </div>
-                </div>
-              </button>
-
-              <div className="md:hidden">
-                <ThemeSelector theme={theme} onChange={setTheme} lang={lang} compact />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setChatSearchOpen((v) => !v);
-                  setChatSearchQuery('');
-                  setChatSearchResults(null);
-                }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-                style={{ color: chatSearchOpen ? 'var(--accent)' : 'var(--text-secondary)' }}
-                title={t(lang, 'searchInChat')}
-              >
-                <Search className="h-4.5 w-4.5" />
-              </button>
-
-              <div className="relative shrink-0">
+              <div className="flex h-13 items-center gap-1.5 px-2 sm:px-3">
                 <button
                   type="button"
-                  onClick={() => setChatMenuOpen((v) => !v)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full"
+                  onClick={() => setActiveChatId(null)}
+                  className="flex md:hidden h-9 w-9 shrink-0 items-center justify-center rounded-full"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  <MoreVertical className="h-4.5 w-4.5" />
+                  <ArrowLeft className="h-5 w-5" />
                 </button>
-                {chatMenuOpen && (
-                  <div
-                    className="absolute right-0 top-full mt-1 z-50 w-44 rounded-2xl border p-1 animate-chat-pop"
-                    style={{ backgroundColor: 'var(--bg-menu)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-menu)' }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setChatMenuOpen(false);
-                        setShowChatInfo(true);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
+
+                <button
+                  type="button"
+                  onClick={() => setShowChatInfo(true)}
+                  className="flex flex-1 items-center gap-2.5 min-w-0 text-left py-1"
+                >
+                  <Avatar
+                    name={activeChat.title}
+                    color={activeChat.avatarColor}
+                    src={activeChat.avatarUrl}
+                    size={36}
+                    online={activeChat.peerUser?.online}
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold leading-tight">{activeChat.title}</div>
+                    <div
+                      className="truncate text-[11px] leading-tight mt-0.5"
+                      style={{ color: activeTypingText || activeChat.peerUser?.online ? 'var(--accent)' : 'var(--text-secondary)' }}
                     >
-                      <Info className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
-                      {activeChat.type === 'group' ? t(lang, 'groupInfo') : t(lang, 'userInfo')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleMute(activeChat)}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
-                    >
-                      {activeChat.muted ? (
-                        <Bell className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
-                      ) : (
-                        <BellOff className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
-                      )}
-                      {activeChat.muted ? t(lang, 'unmute') : t(lang, 'mute')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setChatMenuOpen(false);
-                        setConfirmClearChatId(activeChat.id);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
-                      style={{ color: 'var(--danger)' }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      {t(lang, 'clearChat')}
-                    </button>
+                      {activeTypingText
+                        ? activeTypingText
+                        : activeChat.type === 'group'
+                          ? `${activeChat.members.length}`
+                          : activeChat.peerUser
+                            ? formatLastSeen(activeChat.peerUser.online, activeChat.peerUser.lastSeenAt, lang)
+                            : ''}
+                    </div>
                   </div>
-                )}
+                </button>
+
+                <div className="md:hidden">
+                  <ThemeSelector theme={theme} onChange={setTheme} lang={lang} compact />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen((v) => !v);
+                    setChatSearchQuery('');
+                    setChatSearchResults(null);
+                  }}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+                  style={{ color: chatSearchOpen ? 'var(--accent)' : 'var(--text-secondary)' }}
+                  title={t(lang, 'searchInChat')}
+                >
+                  <Search className="h-4.5 w-4.5" />
+                </button>
+
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setChatMenuOpen((v) => !v)}
+                    className="flex h-9 w-9 items-center justify-center rounded-full"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <MoreVertical className="h-4.5 w-4.5" />
+                  </button>
+                  {chatMenuOpen && (
+                    <div
+                      className="absolute right-0 top-full mt-1 z-50 w-44 rounded-2xl border p-1 animate-chat-pop"
+                      style={{ backgroundColor: 'var(--bg-menu)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-menu)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChatMenuOpen(false);
+                          setShowChatInfo(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
+                      >
+                        <Info className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
+                        {activeChat.type === 'group' ? t(lang, 'groupInfo') : t(lang, 'userInfo')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleMute(activeChat)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
+                      >
+                        {activeChat.muted ? (
+                          <Bell className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
+                        ) : (
+                          <BellOff className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
+                        )}
+                        {activeChat.muted ? t(lang, 'unmute') : t(lang, 'mute')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChatMenuOpen(false);
+                          setConfirmClearChatId(activeChat.id);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        {t(lang, 'clearChat')}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </header>
 
@@ -1462,21 +1544,102 @@ export default function App() {
                     </span>
                   </div>
                 ) : (
-                  displayedMessages.map((msg, idx) => {
-                    const prevMsg = idx > 0 ? displayedMessages[idx - 1] : null;
-                    const dateStr = formatDateDivider(msg.createdAt, lang);
-                    const prevDateStr = prevMsg ? formatDateDivider(prevMsg.createdAt, lang) : null;
-                    const showDate = dateStr !== prevDateStr;
-                    const outgoing = msg.senderId === me.id;
-                    const showSenderName =
-                      activeChat.type === 'group' &&
-                      !outgoing &&
-                      msg.type !== 'system' &&
-                      (showDate || !prevMsg || prevMsg.senderId !== msg.senderId || prevMsg.type === 'system');
+                  (() => {
+                    // Group consecutive image messages from the same sender within 2 minutes into albums
+                    const groups: Array<
+                      | { kind: 'single'; msg: MessageDTO }
+                      | { kind: 'album'; items: MessageDTO[] }
+                    > = [];
 
-                    if (msg.type === 'system') {
+                    for (let i = 0; i < displayedMessages.length; i += 1) {
+                      const m = displayedMessages[i];
+                      if (m.type === 'image' && m.file) {
+                        const album: MessageDTO[] = [m];
+                        const mDate = formatDateDivider(m.createdAt, lang);
+                        while (i + 1 < displayedMessages.length) {
+                          const next = displayedMessages[i + 1];
+                          const sameSender = next.senderId === m.senderId;
+                          const isImage = next.type === 'image' && Boolean(next.file);
+                          const sameDate = formatDateDivider(next.createdAt, lang) === mDate;
+                          const closeInTime = Math.abs(next.createdAt - album[album.length - 1].createdAt) <= 120_000;
+                          if (sameSender && isImage && sameDate && closeInTime) {
+                            album.push(next);
+                            i += 1;
+                          } else {
+                            break;
+                          }
+                        }
+                        if (album.length > 1) {
+                          groups.push({ kind: 'album', items: album });
+                        } else {
+                          groups.push({ kind: 'single', msg: m });
+                        }
+                      } else {
+                        groups.push({ kind: 'single', msg: m });
+                      }
+                    }
+
+                    return groups.map((group, gIdx) => {
+                      const msg = group.kind === 'album' ? group.items[0] : group.msg;
+                      const lastAlbumMsg = group.kind === 'album' ? group.items[group.items.length - 1] : msg;
+                      const prevGroup = gIdx > 0 ? groups[gIdx - 1] : null;
+                      const prevMsg = prevGroup
+                        ? prevGroup.kind === 'album'
+                          ? prevGroup.items[prevGroup.items.length - 1]
+                          : prevGroup.msg
+                        : null;
+
+                      const dateStr = formatDateDivider(msg.createdAt, lang);
+                      const prevDateStr = prevMsg ? formatDateDivider(prevMsg.createdAt, lang) : null;
+                      const showDate = dateStr !== prevDateStr;
+                      const outgoing = msg.senderId === me.id;
+                      const showSenderName =
+                        activeChat.type === 'group' &&
+                        !outgoing &&
+                        msg.type !== 'system' &&
+                        (showDate || !prevMsg || prevMsg.senderId !== msg.senderId || prevMsg.type === 'system');
+
+                      if (msg.type === 'system') {
+                        return (
+                          <React.Fragment key={msg.clientId || msg.id}>
+                            {showDate && (
+                              <div className="flex justify-center py-1.5">
+                                <span
+                                  className="rounded-full px-3 py-0.5 text-[11px] font-medium backdrop-blur-sm"
+                                  style={{ backgroundColor: 'var(--bg-date-pill)', color: 'var(--text-bubble-system)' }}
+                                >
+                                  {dateStr}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-center py-0.5">
+                              <span
+                                className="rounded-2xl px-3 py-0.5 text-center text-[11px] max-w-[85%] backdrop-blur-sm"
+                                style={{ backgroundColor: 'var(--bg-bubble-system)', color: 'var(--text-bubble-system)' }}
+                              >
+                                {msg.text}
+                              </span>
+                            </div>
+                          </React.Fragment>
+                        );
+                      }
+
+                      const isVideoNote = msg.type === 'video_note';
+                      const albumCaption =
+                        group.kind === 'album'
+                          ? group.items.map((x) => x.text).filter(Boolean).join('\n')
+                          : msg.text;
+                      const albumLightboxItems: LightboxItem[] | null =
+                        group.kind === 'album'
+                          ? group.items.map((it) => ({
+                              fullUrl: resolveApiUrl(it.file?.url || it.localPreviewUrl || ''),
+                              thumbUrl: resolveApiUrl(it.localPreviewUrl || it.file?.thumbUrl || it.file?.url || ''),
+                              name: it.file?.originalName,
+                            }))
+                          : null;
+
                       return (
-                        <React.Fragment key={msg.clientId || msg.id}>
+                        <React.Fragment key={group.kind === 'album' ? `album-${msg.clientId || msg.id}` : msg.clientId || msg.id}>
                           {showDate && (
                             <div className="flex justify-center py-1.5">
                               <span
@@ -1487,253 +1650,325 @@ export default function App() {
                               </span>
                             </div>
                           )}
-                          <div className="flex justify-center py-0.5">
-                            <span
-                              className="rounded-2xl px-3 py-0.5 text-center text-[11px] max-w-[85%] backdrop-blur-sm"
-                              style={{ backgroundColor: 'var(--bg-bubble-system)', color: 'var(--text-bubble-system)' }}
-                            >
-                              {msg.text}
-                            </span>
+
+                          <div
+                            className={`group flex items-end gap-2 animate-msg-in ${outgoing ? 'justify-end' : 'justify-start'}`}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setContextMenu({
+                                msg,
+                                x: Math.min(window.innerWidth - 210, e.clientX),
+                                y: Math.min(window.innerHeight - 250, e.clientY),
+                              });
+                            }}
+                          >
+                            {!outgoing && activeChat.type === 'group' && settings.showGroupAvatars && (
+                              <div className="w-7 shrink-0">
+                                {showSenderName && (
+                                  <Avatar name={msg.senderName} color={msg.senderAvatarColor} src={msg.senderAvatarUrl} size={28} />
+                                )}
+                              </div>
+                            )}
+
+                            <div className={`relative flex flex-col max-w-[84%] sm:max-w-[70%] ${outgoing ? 'items-end' : 'items-start'}`}>
+                              <div
+                                className={`hidden sm:flex items-center gap-0.5 rounded-xl border px-1 py-0.5 absolute top-0 z-10 opacity-0 group-hover:opacity-100 transition-opacity ${
+                                  outgoing ? '-left-22' : '-right-22'
+                                }`}
+                                style={{ backgroundColor: 'var(--bg-menu)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-bubble)' }}
+                              >
+                                <button type="button" onClick={() => setReplyTo(msg)} className="flex h-6 w-6 items-center justify-center rounded-lg" title={t(lang, 'reply')}>
+                                  <Reply className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
+                                </button>
+                                <button type="button" onClick={() => void handleToggleReaction(msg.id, '👍')} className="flex h-6 w-6 items-center justify-center rounded-lg text-xs">
+                                  👍
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    setContextMenu({
+                                      msg,
+                                      x: Math.min(window.innerWidth - 210, rect.left),
+                                      y: Math.min(window.innerHeight - 250, rect.bottom + 4),
+                                    });
+                                  }}
+                                  className="flex h-6 w-6 items-center justify-center rounded-lg"
+                                >
+                                  <MoreVertical className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
+                                </button>
+                              </div>
+
+                              {isVideoNote && msg.file ? (
+                                <VideoNotePlayer src={msg.localPreviewUrl || msg.file.url} durationHint={msg.file.durationSec} />
+                              ) : (
+                                <div
+                                  onClick={(e) => {
+                                    const tag = (e.target as HTMLElement).tagName;
+                                    if (window.innerWidth < 640 && !['BUTTON', 'A', 'IMG', 'AUDIO', 'VIDEO'].includes(tag)) {
+                                      setContextMenu({
+                                        msg,
+                                        x: Math.min(window.innerWidth - 210, Math.max(12, e.clientX - 70)),
+                                        y: Math.min(window.innerHeight - 250, Math.max(56, e.clientY - 30)),
+                                      });
+                                    }
+                                  }}
+                                  className={`rounded-2xl ${
+                                    group.kind === 'album'
+                                      ? 'p-1.5 w-[min(320px,78vw)]'
+                                      : settings.compactMode
+                                        ? 'px-3 py-1.5'
+                                        : 'px-3.5 py-2'
+                                  } ${outgoing ? 'rounded-br-md' : 'rounded-bl-md'}`}
+                                  style={
+                                    msg.type === 'text' && !msg.replyTo && !msg.file && checkKolobangaOnly(msg.text).isOnly
+                                      ? {
+                                          backgroundColor: 'transparent',
+                                          color: outgoing ? 'var(--text-bubble-out)' : 'var(--text-bubble-in)',
+                                        }
+                                      : {
+                                          backgroundColor: outgoing ? 'var(--bg-bubble-out)' : 'var(--bg-bubble-in)',
+                                          color: outgoing ? 'var(--text-bubble-out)' : 'var(--text-bubble-in)',
+                                          boxShadow: 'var(--shadow-bubble)',
+                                        }
+                                  }
+                                >
+                                  {showSenderName && (
+                                    <div className="text-xs font-semibold mb-1 px-1" style={{ color: msg.senderAvatarColor }}>
+                                      {msg.senderName}
+                                    </div>
+                                  )}
+
+                                  {msg.replyTo && (
+                                    <div
+                                      className="mb-1 rounded-lg px-2 py-0.5 chat-reply-text"
+                                      style={{ backgroundColor: 'var(--accent-soft)', boxShadow: 'inset 3px 0 0 var(--accent)' }}
+                                    >
+                                      <div className="font-semibold truncate" style={{ color: 'var(--accent)' }}>{msg.replyTo.senderName}</div>
+                                      <div className="truncate opacity-80">
+                                        {msg.replyTo.type === 'voice'
+                                          ? t(lang, 'voiceMsg')
+                                          : msg.replyTo.type === 'video_note'
+                                            ? t(lang, 'videoMsg')
+                                            : msg.replyTo.type === 'image'
+                                              ? t(lang, 'photo')
+                                              : formatKolobangaPreview(msg.replyTo.text) || t(lang, 'file')}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Single optimized image with thumbnail preview & lightbox */}
+                                  {group.kind === 'single' && msg.type === 'image' && msg.file && (
+                                    <div className="mb-1 overflow-hidden rounded-xl relative">
+                                      <img
+                                        src={resolveApiUrl(msg.localPreviewUrl || msg.file.thumbUrl || msg.file.url)}
+                                        alt={msg.file.originalName}
+                                        loading="lazy"
+                                        decoding="async"
+                                        onClick={() =>
+                                          setLightbox({
+                                            items: [
+                                              {
+                                                fullUrl: resolveApiUrl(msg.file!.url || msg.localPreviewUrl || ''),
+                                                thumbUrl: resolveApiUrl(msg.localPreviewUrl || msg.file!.thumbUrl || msg.file!.url),
+                                                name: msg.file!.originalName,
+                                              },
+                                            ],
+                                            index: 0,
+                                          })
+                                        }
+                                        className="max-h-[340px] max-w-full cursor-zoom-in rounded-xl object-cover block"
+                                      />
+                                      {msg.status === 'sending' && msg.uploadProgress != null && msg.uploadProgress < 100 && (
+                                        <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                                          <div className="flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-mono-num text-white">
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            {msg.uploadProgress}%
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Grouped photo album: 2–5 grid, 6+ shows 4 tiles with +N overlay */}
+                                  {group.kind === 'album' && albumLightboxItems && (() => {
+                                    const count = group.items.length;
+                                    const visibleItems = count >= 6 ? group.items.slice(0, 4) : group.items;
+                                    const extraCount = count >= 6 ? count - 4 : 0;
+                                    const gridClass =
+                                      count === 5 ? 'grid-cols-6 gap-1' : 'grid-cols-2 gap-1';
+
+                                    return (
+                                      <div className={`mb-1 grid overflow-hidden rounded-xl ${gridClass}`}>
+                                        {visibleItems.map((it, idx) => {
+                                          const spanClass =
+                                            count === 3 && idx === 0
+                                              ? 'col-span-2 aspect-[16/10]'
+                                              : count === 5 && idx < 2
+                                                ? 'col-span-3 aspect-square'
+                                                : count === 5 && idx >= 2
+                                                  ? 'col-span-2 aspect-square'
+                                                  : 'aspect-square';
+                                          const isOverflowTile = extraCount > 0 && idx === 3;
+                                          const thumbSrc = resolveApiUrl(it.localPreviewUrl || it.file!.thumbUrl || it.file!.url);
+
+                                          return (
+                                            <button
+                                              key={it.clientId || it.id}
+                                              type="button"
+                                              onClick={() =>
+                                                setLightbox({
+                                                  items: albumLightboxItems,
+                                                  index: idx,
+                                                })
+                                              }
+                                              onContextMenu={(e) => {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setContextMenu({
+                                                  msg: it,
+                                                  x: Math.min(window.innerWidth - 210, e.clientX),
+                                                  y: Math.min(window.innerHeight - 250, e.clientY),
+                                                });
+                                              }}
+                                              className={`relative overflow-hidden rounded-lg bg-black/10 ${spanClass}`}
+                                            >
+                                              <img
+                                                src={thumbSrc}
+                                                alt={it.file?.originalName || ''}
+                                                loading="lazy"
+                                                decoding="async"
+                                                className="h-full w-full object-cover cursor-zoom-in block"
+                                              />
+                                              {it.status === 'sending' && it.uploadProgress != null && it.uploadProgress < 100 && (
+                                                <div className="absolute inset-0 flex items-center justify-center bg-black/35 text-[10px] font-mono-num text-white">
+                                                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                                  {it.uploadProgress}%
+                                                </div>
+                                              )}
+                                              {isOverflowTile && (
+                                                <div className="absolute inset-0 flex items-center justify-center bg-black/55 text-white text-xl font-bold backdrop-blur-[1px]">
+                                                  +{extraCount}
+                                                </div>
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })()}
+
+                                  {group.kind === 'single' && msg.type === 'voice' && msg.file && (
+                                    <VoicePlayer
+                                      src={msg.localPreviewUrl || msg.file.url}
+                                      seed={msg.clientId || String(msg.id)}
+                                      durationHint={msg.file.durationSec}
+                                      outgoing={outgoing}
+                                    />
+                                  )}
+
+                                  {group.kind === 'single' && msg.type === 'file' && msg.file && (
+                                    <a
+                                      href={msg.id > 0 ? resolveApiUrl(`${msg.file.url}&download=1`) : undefined}
+                                      download={msg.file.originalName}
+                                      className="flex items-center gap-2.5 rounded-xl py-0.5 pr-1 min-w-[180px]"
+                                    >
+                                      <div
+                                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                                        style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
+                                      >
+                                        {msg.status === 'sending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+                                      </div>
+                                      <div className="flex-1 min-w-0">
+                                        <div className="truncate text-xs font-medium">{msg.file.originalName}</div>
+                                        <div className="text-[10px] font-mono-num" style={{ color: 'var(--text-secondary)' }}>
+                                          {formatBytes(msg.file.sizeBytes)}
+                                        </div>
+                                      </div>
+                                      {msg.id > 0 && <Download className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />}
+                                    </a>
+                                  )}
+
+                                  {albumCaption && (
+                                    <div className={`whitespace-pre-wrap break-words chat-msg-text ${group.kind === 'album' ? 'px-1.5 pt-0.5' : ''}`}>
+                                      <MessageText text={albumCaption} />
+                                    </div>
+                                  )}
+
+                                  <div
+                                    className={`mt-0.5 flex items-center justify-end gap-1 text-[10px] font-mono-num select-none ${group.kind === 'album' ? 'px-1.5 pb-0.5' : ''}`}
+                                    style={{ color: outgoing ? 'var(--text-time-out)' : 'var(--text-time-in)' }}
+                                  >
+                                    {group.kind === 'album' && (
+                                      <span className="mr-auto opacity-75">{group.items.length} {t(lang, 'photo').toLowerCase()}</span>
+                                    )}
+                                    {lastAlbumMsg.editedAt && <span className="italic mr-0.5">{t(lang, 'edited')}</span>}
+                                    <span>{formatTime(lastAlbumMsg.createdAt)}</span>
+                                    {outgoing && (
+                                      lastAlbumMsg.status === 'failed' ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void retryQueuedMessage(lastAlbumMsg.clientId)}
+                                          className="flex items-center gap-0.5"
+                                          style={{ color: 'var(--danger)' }}
+                                        >
+                                          <AlertCircle className="h-3 w-3" />
+                                          <RefreshCw className="h-3 w-3" />
+                                        </button>
+                                      ) : lastAlbumMsg.status === 'queued' || lastAlbumMsg.status === 'sending' || lastAlbumMsg.id < 0 ? (
+                                        <Clock className="h-3 w-3 opacity-80" />
+                                      ) : lastAlbumMsg.readByAll || lastAlbumMsg.status === 'read' ? (
+                                        <CheckCheck className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <Check className="h-3.5 w-3.5" />
+                                      )
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {isVideoNote && (
+                                <div
+                                  className="mt-1 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono-num backdrop-blur-sm"
+                                  style={{ backgroundColor: 'var(--bg-date-pill)', color: 'var(--text-bubble-system)' }}
+                                >
+                                  <span>{formatTime(msg.createdAt)}</span>
+                                  {outgoing &&
+                                    (msg.status === 'queued' || msg.status === 'sending' || msg.id < 0 ? (
+                                      <Clock className="h-3 w-3" />
+                                    ) : msg.readByAll ? (
+                                      <CheckCheck className="h-3 w-3" />
+                                    ) : (
+                                      <Check className="h-3 w-3" />
+                                    ))}
+                                </div>
+                              )}
+
+                              {lastAlbumMsg.reactions.length > 0 && (
+                                <div className={`mt-1 flex flex-wrap gap-1 ${outgoing ? 'justify-end' : 'justify-start'}`}>
+                                  {lastAlbumMsg.reactions.map((r) => (
+                                    <button
+                                      key={r.emoji}
+                                      type="button"
+                                      onClick={() => void handleToggleReaction(lastAlbumMsg.id, r.emoji)}
+                                      className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium active:scale-95 transition-transform"
+                                      style={{
+                                        backgroundColor: r.me ? 'var(--bg-reaction-active)' : 'var(--bg-reaction)',
+                                        color: 'var(--text-primary)',
+                                      }}
+                                    >
+                                      <span>{r.emoji}</span>
+                                      <span className="font-mono-num text-[10px]">{r.count}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </React.Fragment>
                       );
-                    }
-
-                    const isVideoNote = msg.type === 'video_note';
-
-                    return (
-                      <React.Fragment key={msg.clientId || msg.id}>
-                        {showDate && (
-                          <div className="flex justify-center py-1.5">
-                            <span
-                              className="rounded-full px-3 py-0.5 text-[11px] font-medium backdrop-blur-sm"
-                              style={{ backgroundColor: 'var(--bg-date-pill)', color: 'var(--text-bubble-system)' }}
-                            >
-                              {dateStr}
-                            </span>
-                          </div>
-                        )}
-
-                        <div
-                          className={`group flex items-end gap-2 animate-msg-in ${outgoing ? 'justify-end' : 'justify-start'}`}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            setContextMenu({
-                              msg,
-                              x: Math.min(window.innerWidth - 210, e.clientX),
-                              y: Math.min(window.innerHeight - 250, e.clientY),
-                            });
-                          }}
-                        >
-                          {!outgoing && activeChat.type === 'group' && settings.showGroupAvatars && (
-                            <div className="w-7 shrink-0">
-                              {showSenderName && (
-                                <Avatar name={msg.senderName} color={msg.senderAvatarColor} src={msg.senderAvatarUrl} size={28} />
-                              )}
-                            </div>
-                          )}
-
-                          <div className={`relative flex flex-col max-w-[84%] sm:max-w-[70%] ${outgoing ? 'items-end' : 'items-start'}`}>
-                            <div
-                              className={`hidden sm:flex items-center gap-0.5 rounded-xl border px-1 py-0.5 absolute top-0 z-10 opacity-0 group-hover:opacity-100 transition-opacity ${
-                                outgoing ? '-left-22' : '-right-22'
-                              }`}
-                              style={{ backgroundColor: 'var(--bg-menu)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-bubble)' }}
-                            >
-                              <button type="button" onClick={() => setReplyTo(msg)} className="flex h-6 w-6 items-center justify-center rounded-lg" title={t(lang, 'reply')}>
-                                <Reply className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
-                              </button>
-                              <button type="button" onClick={() => void handleToggleReaction(msg.id, '👍')} className="flex h-6 w-6 items-center justify-center rounded-lg text-xs">
-                                👍
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  const rect = e.currentTarget.getBoundingClientRect();
-                                  setContextMenu({
-                                    msg,
-                                    x: Math.min(window.innerWidth - 210, rect.left),
-                                    y: Math.min(window.innerHeight - 250, rect.bottom + 4),
-                                  });
-                                }}
-                                className="flex h-6 w-6 items-center justify-center rounded-lg"
-                              >
-                                <MoreVertical className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
-                              </button>
-                            </div>
-
-                            {isVideoNote && msg.file ? (
-                              <VideoNotePlayer src={msg.localPreviewUrl || msg.file.url} durationHint={msg.file.durationSec} />
-                            ) : (
-                              <div
-                                onClick={(e) => {
-                                  const tag = (e.target as HTMLElement).tagName;
-                                  if (window.innerWidth < 640 && !['BUTTON', 'A', 'IMG', 'AUDIO', 'VIDEO'].includes(tag)) {
-                                    setContextMenu({
-                                      msg,
-                                      x: Math.min(window.innerWidth - 210, Math.max(12, e.clientX - 70)),
-                                      y: Math.min(window.innerHeight - 250, Math.max(56, e.clientY - 30)),
-                                    });
-                                  }
-                                }}
-                                className={`rounded-2xl ${settings.compactMode ? 'px-3 py-1.5' : 'px-3.5 py-2'} ${
-                                  outgoing ? 'rounded-br-md' : 'rounded-bl-md'
-                                }`}
-                                style={
-                                  msg.type === 'text' && !msg.replyTo && !msg.file && checkKolobangaOnly(msg.text).isOnly
-                                    ? {
-                                        backgroundColor: 'transparent',
-                                        color: outgoing ? 'var(--text-bubble-out)' : 'var(--text-bubble-in)',
-                                      }
-                                    : {
-                                        backgroundColor: outgoing ? 'var(--bg-bubble-out)' : 'var(--bg-bubble-in)',
-                                        color: outgoing ? 'var(--text-bubble-out)' : 'var(--text-bubble-in)',
-                                        boxShadow: 'var(--shadow-bubble)',
-                                      }
-                                }
-                              >
-                                {showSenderName && (
-                                  <div className="text-xs font-semibold mb-0.5" style={{ color: msg.senderAvatarColor }}>
-                                    {msg.senderName}
-                                  </div>
-                                )}
-
-                                {msg.replyTo && (
-                                  <div
-                                    className="mb-1 rounded-lg px-2 py-0.5 chat-reply-text"
-                                    style={{ backgroundColor: 'var(--accent-soft)', boxShadow: 'inset 3px 0 0 var(--accent)' }}
-                                  >
-                                    <div className="font-semibold truncate" style={{ color: 'var(--accent)' }}>{msg.replyTo.senderName}</div>
-                                    <div className="truncate opacity-80">
-                                      {msg.replyTo.type === 'voice'
-                                        ? t(lang, 'voiceMsg')
-                                        : msg.replyTo.type === 'video_note'
-                                          ? t(lang, 'videoMsg')
-                                          : msg.replyTo.type === 'image'
-                                            ? t(lang, 'photo')
-                                            : formatKolobangaPreview(msg.replyTo.text) || t(lang, 'file')}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {msg.type === 'image' && msg.file && (
-                                  <div className="mb-1 overflow-hidden rounded-xl">
-                                    <img
-                                      src={resolveApiUrl(msg.localPreviewUrl || msg.file.url)}
-                                      alt={msg.file.originalName}
-                                      onClick={() => setLightboxUrl(resolveApiUrl(msg.localPreviewUrl || msg.file!.url))}
-                                      className="max-h-72 max-w-full cursor-zoom-in rounded-xl object-cover"
-                                    />
-                                  </div>
-                                )}
-
-                                {msg.type === 'voice' && msg.file && (
-                                  <VoicePlayer
-                                    src={msg.localPreviewUrl || msg.file.url}
-                                    seed={msg.clientId || String(msg.id)}
-                                    durationHint={msg.file.durationSec}
-                                    outgoing={outgoing}
-                                  />
-                                )}
-
-                                {msg.type === 'file' && msg.file && (
-                                  <a
-                                    href={msg.id > 0 ? resolveApiUrl(`${msg.file.url}&download=1`) : undefined}
-                                    download={msg.file.originalName}
-                                    className="flex items-center gap-2.5 rounded-xl py-0.5 pr-1 min-w-[180px]"
-                                  >
-                                    <div
-                                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-                                      style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
-                                    >
-                                      {msg.status === 'sending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                      <div className="truncate text-xs font-medium">{msg.file.originalName}</div>
-                                      <div className="text-[10px] font-mono-num" style={{ color: 'var(--text-secondary)' }}>
-                                        {formatBytes(msg.file.sizeBytes)}
-                                      </div>
-                                    </div>
-                                    {msg.id > 0 && <Download className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />}
-                                  </a>
-                                )}
-
-                                {msg.text && (
-                                  <div className="whitespace-pre-wrap break-words chat-msg-text">
-                                    <MessageText text={msg.text} />
-                                  </div>
-                                )}
-
-                                <div
-                                  className="mt-0.5 flex items-center justify-end gap-1 text-[10px] font-mono-num select-none"
-                                  style={{ color: outgoing ? 'var(--text-time-out)' : 'var(--text-time-in)' }}
-                                >
-                                  {msg.editedAt && <span className="italic mr-0.5">{t(lang, 'edited')}</span>}
-                                  <span>{formatTime(msg.createdAt)}</span>
-                                  {outgoing && (
-                                    msg.status === 'failed' ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => void retryQueuedMessage(msg.clientId)}
-                                        className="flex items-center gap-0.5"
-                                        style={{ color: 'var(--danger)' }}
-                                      >
-                                        <AlertCircle className="h-3 w-3" />
-                                        <RefreshCw className="h-3 w-3" />
-                                      </button>
-                                    ) : msg.status === 'queued' || msg.status === 'sending' || msg.id < 0 ? (
-                                      <Clock className="h-3 w-3 opacity-80" />
-                                    ) : msg.readByAll || msg.status === 'read' ? (
-                                      <CheckCheck className="h-3.5 w-3.5" />
-                                    ) : (
-                                      <Check className="h-3.5 w-3.5" />
-                                    )
-                                  )}
-                                </div>
-                              </div>
-                            )}
-
-                            {isVideoNote && (
-                              <div
-                                className="mt-1 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono-num backdrop-blur-sm"
-                                style={{ backgroundColor: 'var(--bg-date-pill)', color: 'var(--text-bubble-system)' }}
-                              >
-                                <span>{formatTime(msg.createdAt)}</span>
-                                {outgoing &&
-                                  (msg.status === 'queued' || msg.status === 'sending' || msg.id < 0 ? (
-                                    <Clock className="h-3 w-3" />
-                                  ) : msg.readByAll ? (
-                                    <CheckCheck className="h-3 w-3" />
-                                  ) : (
-                                    <Check className="h-3 w-3" />
-                                  ))}
-                              </div>
-                            )}
-
-                            {msg.reactions.length > 0 && (
-                              <div className={`mt-1 flex flex-wrap gap-1 ${outgoing ? 'justify-end' : 'justify-start'}`}>
-                                {msg.reactions.map((r) => (
-                                  <button
-                                    key={r.emoji}
-                                    type="button"
-                                    onClick={() => void handleToggleReaction(msg.id, r.emoji)}
-                                    className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium active:scale-95 transition-transform"
-                                    style={{
-                                      backgroundColor: r.me ? 'var(--bg-reaction-active)' : 'var(--bg-reaction)',
-                                      color: 'var(--text-primary)',
-                                    }}
-                                  >
-                                    <span>{r.emoji}</span>
-                                    <span className="font-mono-num text-[10px]">{r.count}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </React.Fragment>
-                    );
-                  })
+                    });
+                  })()
                 )}
                 <div ref={messagesEndRef} />
               </div>
@@ -1806,7 +2041,7 @@ export default function App() {
                     >
                       <Paperclip className="h-5 w-5" />
                     </button>
-                    <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileSelected} />
+                    <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileSelected} />
 
                     <div className="flex flex-1 items-center rounded-2xl px-3.5 py-2 min-h-[40px]" style={{ backgroundColor: 'var(--bg-input)' }}>
                       <textarea
@@ -2081,17 +2316,89 @@ export default function App() {
       )}
 
       {/* ===== LIGHTBOX ===== */}
-      {lightboxUrl && (
-        <div onClick={() => setLightboxUrl(null)} className="fixed inset-0 z-[110] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
-          <button type="button" onClick={() => setLightboxUrl(null)} className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white">
-            <X className="h-5 w-5" />
-          </button>
-          <img src={lightboxUrl} alt="" className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain" />
-        </div>
-      )}
+      {lightbox && lightbox.items[lightbox.index] && (() => {
+        const current = lightbox.items[lightbox.index];
+        const hasMultiple = lightbox.items.length > 1;
+        return (
+          <div
+            onClick={() => setLightbox(null)}
+            className="fixed inset-0 z-[110] flex flex-col items-center justify-center bg-black/90 p-3 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="fixed left-0 right-0 flex items-center justify-between px-4 z-10"
+              style={{ top: 'max(0.75rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
+            >
+              <div className="rounded-full bg-white/15 px-3 py-1 text-xs font-mono-num text-white backdrop-blur-sm">
+                {lightbox.index + 1} / {lightbox.items.length}
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={current.fullUrl}
+                  download={current.name || 'image'}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+                  title={t(lang, 'save')}
+                >
+                  <Download className="h-4.5 w-4.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLightbox(null)}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            {hasMultiple && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightbox((prev) =>
+                    prev ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length } : null
+                  );
+                }}
+                className="fixed left-3 top-1/2 -translate-y-1/2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+              >
+                <ChevronLeft className="h-6 w-6" />
+              </button>
+            )}
+
+            <img
+              src={current.fullUrl}
+              alt={current.name || ''}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[86vh] max-w-[92vw] rounded-xl object-contain select-none"
+            />
+
+            {hasMultiple && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightbox((prev) =>
+                    prev ? { ...prev, index: (prev.index + 1) % prev.items.length } : null
+                  );
+                }}
+                className="fixed right-3 top-1/2 -translate-y-1/2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+              >
+                <ChevronRight className="h-6 w-6" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ===== TOASTS ===== */}
-      <div className="fixed top-4 right-4 z-[120] flex flex-col gap-2 w-[min(300px,calc(100vw-2rem))] pointer-events-none">
+      <div
+        className="fixed z-[120] flex flex-col gap-2 w-[min(300px,calc(100vw-2rem))] pointer-events-none"
+        style={{
+          top: 'max(1rem, calc(env(safe-area-inset-top) + 0.5rem))',
+          right: 'max(1rem, env(safe-area-inset-right))',
+        }}
+      >
         {toasts.map((item) => (
           <button
             key={item.id}

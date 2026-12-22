@@ -5,7 +5,14 @@ import {
 } from '@simplewebauthn/browser';
 import { ArrowLeft, Eye, EyeOff, Fingerprint, Globe, Loader2, Server, ShieldCheck } from 'lucide-react';
 import type { ThemeId, UserDTO } from '../../shared/types';
-import { apiFetch, getServerBaseUrl, setAuthToken, setServerBaseUrl } from '../lib/api';
+import {
+  apiFetch,
+  getServerBaseUrl,
+  normalizeServerUrl,
+  setAuthToken,
+  setServerBaseUrl,
+  testServerConnection,
+} from '../lib/api';
 import { LANG_LABELS, t, type Lang } from '../lib/i18n';
 import { ChatLogo } from './ChatLogo';
 import { ThemeSelector } from './ThemeSelector';
@@ -38,6 +45,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [error, setError] = useState('');
   const [showServerBox, setShowServerBox] = useState(false);
   const [serverUrl, setServerUrl] = useState(getServerBaseUrl());
+  const [serverChecking, setServerChecking] = useState(false);
+  const [serverStatus, setServerStatus] = useState<{ text: string; err?: boolean } | null>(null);
+  const [hasDevicePasskey, setHasDevicePasskey] = useState(() => {
+    try {
+      return localStorage.getItem('chat_has_passkey') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   // 2FA challenge step
   const [mfaToken, setMfaToken] = useState<string | null>(null);
@@ -117,6 +133,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           response: assertion,
         }),
       });
+      try {
+        localStorage.setItem('chat_has_passkey', '1');
+      } catch {
+        // ignore
+      }
+      setHasDevicePasskey(true);
       setAuthToken(res.token);
       onAuthenticated(res.user, res.token);
     } catch (err) {
@@ -129,18 +151,47 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handleSaveServer = () => {
-    setServerBaseUrl(serverUrl);
-    window.chatDesktop?.setServerUrl?.(serverUrl.trim());
-    setShowServerBox(false);
-    onStatusRefresh();
+  const handleSaveServer = async () => {
+    setServerStatus(null);
+    const trimmed = serverUrl.trim();
+    if (!trimmed) {
+      setServerBaseUrl('');
+      window.chatDesktop?.setServerUrl?.('');
+      setShowServerBox(false);
+      onStatusRefresh();
+      return;
+    }
+
+    const normalized = normalizeServerUrl(trimmed);
+    setServerUrl(normalized);
+    setServerChecking(true);
+    try {
+      const check = await testServerConnection(normalized);
+      if (!check.ok) {
+        setServerStatus({ text: check.error || 'Failed to connect', err: true });
+        return;
+      }
+      setServerBaseUrl(check.normalizedUrl);
+      window.chatDesktop?.setServerUrl?.(check.normalizedUrl);
+      setServerStatus({ text: check.normalizedUrl });
+      setShowServerBox(false);
+      setError('');
+      onStatusRefresh();
+    } finally {
+      setServerChecking(false);
+    }
   };
 
   return (
-    <div className="relative flex min-h-full w-full flex-col items-center justify-center chat-wallpaper px-4 py-8 overflow-y-auto">
+    <div className="relative flex min-h-full w-full flex-col items-center justify-center chat-wallpaper px-4 pt-16 pb-8 overflow-y-auto">
       <div
-        className="fixed top-4 right-4 z-20 flex items-center gap-1 rounded-2xl border px-1.5 py-1"
-        style={{ backgroundColor: 'var(--bg-header)', borderColor: 'var(--border)' }}
+        className="fixed z-20 flex items-center gap-1 rounded-2xl border px-1.5 py-1 shadow-sm"
+        style={{
+          top: 'max(0.75rem, calc(env(safe-area-inset-top) + 0.6rem))',
+          right: 'max(0.75rem, env(safe-area-inset-right))',
+          backgroundColor: 'var(--bg-header)',
+          borderColor: 'var(--border)',
+        }}
       >
         <button
           type="button"
@@ -197,37 +248,57 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {t(lang, 'server')}
             </label>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={serverUrl}
-              onChange={(e) => setServerUrl(e.target.value)}
-              placeholder={t(lang, 'serverDefault')}
-              className="w-full rounded-xl border px-3 py-1.5 text-sm outline-none"
+              onChange={(e) => {
+                setServerUrl(e.target.value);
+                setServerStatus(null);
+              }}
+              placeholder="https://chat.martinbender.netcraze.pro"
+              className="w-full min-w-0 rounded-xl border px-3 py-1.5 text-sm outline-none"
               style={{
                 backgroundColor: 'var(--bg-modal)',
                 borderColor: 'var(--border)',
                 color: 'var(--text-primary)',
               }}
             />
+            {serverStatus && (
+              <div
+                className="mt-1.5 text-[11px] font-medium break-words"
+                style={{ color: serverStatus.err ? 'var(--danger)' : 'var(--success)' }}
+              >
+                {serverStatus.text}
+              </div>
+            )}
             <div className="mt-2 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={serverChecking}
                 onClick={() => {
                   setServerUrl('');
+                  setServerStatus(null);
                   setServerBaseUrl('');
+                  window.chatDesktop?.setServerUrl?.('');
                   setShowServerBox(false);
                   onStatusRefresh();
                 }}
-                className="rounded-lg px-2.5 py-1 text-xs"
+                className="rounded-lg px-2.5 py-1 text-xs disabled:opacity-50"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {t(lang, 'reset')}
               </button>
               <button
                 type="button"
-                onClick={handleSaveServer}
-                className="rounded-lg px-3 py-1 text-xs font-medium"
+                disabled={serverChecking}
+                onClick={() => void handleSaveServer()}
+                className="flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium disabled:opacity-60"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
               >
+                {serverChecking && <Loader2 className="h-3 w-3 animate-spin" />}
                 {t(lang, 'save')}
               </button>
             </div>
@@ -380,7 +451,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 : t(lang, 'signIn')}
           </button>
 
-          {!mfaToken && !needsAdminSetup && (
+          {!mfaToken && !needsAdminSetup && hasDevicePasskey && webAuthnAvailable && (
             <button
               type="button"
               disabled={busy}

@@ -195,7 +195,7 @@ let observerStarted = false;
 function readCurrentSkin(): Skin {
   if (typeof document === 'undefined') return 'light';
   const theme = document.documentElement.getAttribute('data-theme');
-  return theme === 'light' || !theme ? 'light' : 'dark';
+  return !theme || theme === 'light' || theme === 'capuccino' ? 'light' : 'dark';
 }
 
 function ensureObserver(): void {

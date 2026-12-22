@@ -15,7 +15,21 @@ declare global {
 }
 
 let audioCtx: AudioContext | null = null;
+let audioUnlocked = false;
+let lastPlayedAt = 0;
 const SOUND_KEY = 'chat_sound_enabled';
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!audioCtx) {
+    const AC =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return null;
+    audioCtx = new AC();
+  }
+  return audioCtx;
+}
 
 export function isSoundEnabled(): boolean {
   try {
@@ -33,30 +47,104 @@ export function setSoundEnabled(enabled: boolean): void {
   }
 }
 
-export function playNotificationSound(): void {
-  if (!isSoundEnabled()) return;
+export function isAudioUnlocked(): boolean {
+  return audioUnlocked && !!audioCtx && audioCtx.state === 'running';
+}
+
+export function unlockNotificationAudio(): void {
   try {
-    if (!audioCtx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      audioCtx = new AC();
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => {
+        audioUnlocked = ctx.state === 'running';
+      }).catch(() => {});
+    } else if (ctx.state === 'running') {
+      audioUnlocked = true;
     }
-    if (audioCtx.state === 'suspended') {
-      void audioCtx.resume();
+    if (!audioUnlocked) {
+      // Tiny silent buffer reliably unlocks iOS Safari / mobile WebViews
+      const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+      if (ctx.state === 'running') {
+        audioUnlocked = true;
+      }
     }
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, now);
-    osc.frequency.exponentialRampToValueAtTime(880, now + 0.08);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now);
-    osc.stop(now + 0.24);
+  } catch {
+    // ignore autoplay restriction
+  }
+}
+
+function renderWaterBloop(ctx: AudioContext): void {
+  const now = ctx.currentTime;
+
+  // Soft lowpass filter to keep the bubble pop warm and aquatic
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(1850, now);
+  filter.Q.setValueAtTime(1.4, now);
+  filter.connect(ctx.destination);
+
+  // Main bubble pitch sweep: classic short "бульк" rising cavity resonance
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(240, now);
+  osc.frequency.exponentialRampToValueAtTime(620, now + 0.07);
+  osc.frequency.exponentialRampToValueAtTime(550, now + 0.115);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.26, now + 0.009);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.125);
+
+  osc.connect(gain);
+  gain.connect(filter);
+  osc.start(now);
+  osc.stop(now + 0.135);
+
+  // Subtle secondary liquid ripple harmonic for realistic droplet body
+  const overtone = ctx.createOscillator();
+  const overtoneGain = ctx.createGain();
+  overtone.type = 'sine';
+  overtone.frequency.setValueAtTime(480, now + 0.01);
+  overtone.frequency.exponentialRampToValueAtTime(940, now + 0.068);
+
+  overtoneGain.gain.setValueAtTime(0.0001, now + 0.01);
+  overtoneGain.gain.linearRampToValueAtTime(0.055, now + 0.02);
+  overtoneGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.092);
+
+  overtone.connect(overtoneGain);
+  overtoneGain.connect(filter);
+  overtone.start(now + 0.01);
+  overtone.stop(now + 0.1);
+}
+
+export function playNotificationSound(options?: { force?: boolean }): void {
+  if (!options?.force && !isSoundEnabled()) return;
+  const nowMs = Date.now();
+  if (!options?.force && nowMs - lastPlayedAt < 90) return;
+  lastPlayedAt = nowMs;
+
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          audioUnlocked = ctx.state === 'running';
+          renderWaterBloop(ctx);
+        })
+        .catch(() => {
+          // ignore autoplay restriction
+        });
+      return;
+    }
+    audioUnlocked = true;
+    renderWaterBloop(ctx);
   } catch {
     // ignore autoplay restriction
   }

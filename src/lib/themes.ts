@@ -21,6 +21,15 @@ export const THEMES: ThemeMeta[] = [
     isDark: false,
   },
   {
+    id: 'capuccino',
+    name: 'Capuccino',
+    swatchBg: '#eee2d3',
+    swatchAccent: '#9c6644',
+    swatchBubble: '#f3e0c8',
+    themeColor: '#e8d8c4',
+    isDark: false,
+  },
+  {
     id: 'dark',
     name: 'Тёмная',
     swatchBg: '#0e1621',

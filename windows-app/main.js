@@ -103,6 +103,16 @@ function createWindow() {
     mainWindow.flashFrame(false);
   });
 
+  // Keep zoom strictly identical to Web / APK rendering
+  mainWindow.webContents.on('did-finish-load', () => {
+    try {
+      mainWindow.webContents.setZoomFactor(1);
+      void mainWindow.webContents.setVisualZoomLevelLimits(1, 1);
+    } catch {
+      // ignore
+    }
+  });
+
   loadChatOrSetup();
 }
 
@@ -189,9 +199,14 @@ ipcMain.on('chat:badge', (_ev, count) => {
 
 ipcMain.handle('chat:get-server-url', () => loadConfig().serverUrl || '');
 ipcMain.handle('chat:set-server-url', (_ev, url) => {
-  const clean = String(url || '').trim().replace(/\/+$/, '');
+  let clean = String(url || '').trim().replace(/\/+$/, '');
   if (clean && !/^https?:\/\//i.test(clean)) {
-    throw new Error('URL должен начинаться с http:// или https://');
+    const isLocalIp = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/i.test(clean);
+    clean = `${isLocalIp ? 'http' : 'https'}://${clean}`;
+  }
+  clean = clean.replace(/\/api$/i, '').replace(/\/+$/, '');
+  if (clean) {
+    new URL(clean); // validate URL format
   }
   saveConfig({ serverUrl: clean });
   if (clean && mainWindow) {

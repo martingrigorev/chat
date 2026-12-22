@@ -96,14 +96,19 @@ jobs:
 
       - name: Copy generated adaptive, mipmap & notification icons
         run: |
+          rm -f android-app/android/app/src/main/res/drawable/ic_launcher*.xml \
+                android-app/android/app/src/main/res/drawable-v24/ic_launcher*.xml \
+                android-app/android/app/src/main/res/values/ic_launcher_background.xml \
+                android-app/android/app/src/main/res/mipmap-*/ic_launcher*.png \
+                android-app/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
           cp -r android-app/resources/res/* android-app/android/app/src/main/res/
           mkdir -p android-app/android/app/src/main/res/xml
           cp android-app/resources/network_security_config.xml android-app/android/app/src/main/res/xml/network_security_config.xml
 
-      - name: Configure AndroidManifest permissions (Camera, Audio, Notifications, LAN)
+      - name: Configure AndroidManifest permissions, icons & app name (Chat)
         run: |
           python3 - <<'PY'
-          import pathlib
+          import pathlib, re
           p = pathlib.Path("android-app/android/app/src/main/AndroidManifest.xml")
           txt = p.read_text(encoding="utf-8")
           perms = [
@@ -121,14 +126,30 @@ jobs:
           missing = [f'    <uses-permission android:name="{perm}" />' for perm in perms if perm not in txt]
           if missing:
               txt = txt.replace('</manifest>', '\n'.join(missing) + '\n</manifest>', 1)
+          # Ensure icon, roundIcon, label, cleartext and network security config are explicitly set
           attrs = []
           if 'android:usesCleartextTraffic' not in txt:
               attrs.append('        android:usesCleartextTraffic="true"')
           if 'android:networkSecurityConfig' not in txt:
               attrs.append('        android:networkSecurityConfig="@xml/network_security_config"')
+          if 'android:icon=' not in txt:
+              attrs.append('        android:icon="@mipmap/ic_launcher"')
+          else:
+              txt = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', txt, count=1)
+          if 'android:roundIcon=' not in txt:
+              attrs.append('        android:roundIcon="@mipmap/ic_launcher_round"')
+          else:
+              txt = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', txt, count=1)
           if attrs:
               txt = txt.replace('<application', '<application\n' + '\n'.join(attrs), 1)
           p.write_text(txt, encoding="utf-8")
+
+          sp = pathlib.Path("android-app/android/app/src/main/res/values/strings.xml")
+          if sp.exists():
+              stxt = sp.read_text(encoding="utf-8")
+              stxt = re.sub(r'(<string name="app_name">)[^<]*(</string>)', r'\1Chat\2', stxt)
+              stxt = re.sub(r'(<string name="title_activity_main">)[^<]*(</string>)', r'\1Chat\2', stxt)
+              sp.write_text(stxt, encoding="utf-8")
           PY
 
       - name: Copy MainActivity with mic/camera/notification permissions
@@ -164,13 +185,27 @@ jobs:
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           rm -f app/release.keystore
 
+      - name: Rename output APK to chat.apk
+        run: |
+          mkdir -p android-app/dist-apk
+          RELEASE_APK="android-app/android/app/build/outputs/apk/release/app-release.apk"
+          DEBUG_APK="android-app/android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ -f "$RELEASE_APK" ]; then
+            cp -f "$RELEASE_APK" android-app/dist-apk/chat.apk
+          elif [ -f "$DEBUG_APK" ]; then
+            cp -f "$DEBUG_APK" android-app/dist-apk/chat.apk
+          else
+            echo "ERROR: No built APK found!"
+            exit 1
+          fi
+          ls -lh android-app/dist-apk/
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v5
         with:
           name: Chat-Android-APK
           path: |
-            android-app/android/app/build/outputs/apk/debug/app-debug.apk
-            android-app/android/app/build/outputs/apk/release/app-release.apk
+            android-app/dist-apk/chat.apk
           if-no-files-found: error
 
   publish-release:
