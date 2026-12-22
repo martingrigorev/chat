@@ -11,27 +11,60 @@ interface CapacitorHttpResponse {
 interface CapacitorWindow extends Window {
   Capacitor?: {
     isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    nativePromise?: <T = unknown>(pluginName: string, methodName: string, options?: unknown) => Promise<T>;
     Plugins?: {
       CapacitorHttp?: {
-        request: (opts: {
-          url: string;
-          method: string;
-          headers?: Record<string, string>;
-          data?: unknown;
-          responseType?: 'json' | 'text' | 'arraybuffer' | 'blob' | 'document';
-          connectTimeout?: number;
-          readTimeout?: number;
-        }) => Promise<CapacitorHttpResponse>;
+        request: (opts: NativeHttpRequestOptions) => Promise<CapacitorHttpResponse>;
       };
     };
   };
 }
 
-function getNativeHttp() {
+interface NativeHttpRequestOptions {
+  url: string;
+  method: string;
+  headers?: Record<string, string>;
+  data?: unknown;
+  responseType?: 'json' | 'text' | 'arraybuffer' | 'blob' | 'document';
+  connectTimeout?: number;
+  readTimeout?: number;
+}
+
+function getNativeHttp(): { request: (opts: NativeHttpRequestOptions) => Promise<CapacitorHttpResponse> } | null {
   if (typeof window === 'undefined') return null;
   const cap = (window as CapacitorWindow).Capacitor;
-  if (!cap?.isNativePlatform?.()) return null;
-  return cap.Plugins?.CapacitorHttp ?? null;
+  const isNative = Boolean(
+    cap?.isNativePlatform?.() || (typeof cap?.getPlatform === 'function' && cap.getPlatform() !== 'web')
+  );
+  if (!isNative || !cap) return null;
+  const plugin = cap.Plugins?.CapacitorHttp;
+  if (plugin && typeof plugin.request === 'function') {
+    return plugin;
+  }
+  if (typeof cap.nativePromise === 'function') {
+    return {
+      request: (opts) => cap.nativePromise!<CapacitorHttpResponse>('CapacitorHttp', 'request', opts),
+    };
+  }
+  return null;
+}
+
+function formatErrorDetail(err: unknown): string {
+  if (!err) return '';
+  if (typeof err === 'string') return err.slice(0, 180);
+  if (err instanceof Error) return (err.message || err.name || '').slice(0, 180);
+  if (typeof err === 'object') {
+    const e = err as { message?: string; errorMessage?: string; code?: string };
+    const text = e.message || e.errorMessage || e.code;
+    if (text) return String(text).slice(0, 180);
+    try {
+      return JSON.stringify(err).slice(0, 180);
+    } catch {
+      return '';
+    }
+  }
+  return String(err).slice(0, 180);
 }
 
 export function normalizeServerUrl(raw: string): string {
@@ -135,6 +168,11 @@ export class ApiError extends Error {
   }
 }
 
+function formatSourceError(source: 'native' | 'web', err: unknown): string {
+  const detail = formatErrorDetail(err);
+  return detail ? `${source}: ${detail}` : `${source}: unknown`;
+}
+
 function buildNetworkErrorMessage(targetUrl: string, detail?: string): string {
   const suffix = detail ? ` [${detail}]` : '';
   return `Нет соединения с сервером (${targetUrl})${suffix}. Проверьте интернет/VPN, SSL-сертификат и доступность домена.`;
@@ -162,7 +200,8 @@ export async function testServerConnection(
       const res = await nativeHttp.request({
         url: checkUrl,
         method: 'GET',
-        responseType: 'json',
+        headers: { Accept: 'application/json' },
+        responseType: 'text',
         connectTimeout: 8000,
         readTimeout: 8000,
       });
@@ -175,11 +214,10 @@ export async function testServerConnection(
       }
       return { ok: true, normalizedUrl };
     } catch (err) {
-      const detail = (err as Error)?.message || '';
       return {
         ok: false,
         normalizedUrl,
-        error: buildNetworkErrorMessage(normalizedUrl, detail),
+        error: buildNetworkErrorMessage(normalizedUrl, formatSourceError('native', err)),
       };
     }
   }
@@ -235,7 +273,10 @@ export async function testServerConnection(
     return {
       ok: false,
       normalizedUrl,
-      error: buildNetworkErrorMessage(normalizedUrl || window.location.origin),
+      error: buildNetworkErrorMessage(
+        normalizedUrl || window.location.origin,
+        formatSourceError('web', err)
+      ),
     };
   } finally {
     clearTimeout(timer);
@@ -261,7 +302,7 @@ export async function apiFetch<T = unknown>(
   // so login/chats/messages never fail due to WebView CORS/OPTIONS preflight blocking.
   const nativeHttp = serverBaseUrl && !(options.body instanceof FormData) ? getNativeHttp() : null;
   if (nativeHttp) {
-    const headerRecord: Record<string, string> = {};
+    const headerRecord: Record<string, string> = { Accept: 'application/json' };
     headers.forEach((value, key) => {
       headerRecord[key] = value;
     });
@@ -283,13 +324,15 @@ export async function apiFetch<T = unknown>(
         method,
         headers: headerRecord,
         ...(nativeData !== undefined ? { data: nativeData } : {}),
-        responseType: 'json',
+        responseType: 'text',
         connectTimeout: 10000,
         readTimeout: 15000,
       });
     } catch (err) {
-      const detail = (err as Error)?.message || '';
-      throw new ApiError(buildNetworkErrorMessage(serverBaseUrl, detail), 0);
+      throw new ApiError(
+        buildNetworkErrorMessage(serverBaseUrl, formatSourceError('native', err)),
+        0
+      );
     }
 
     const data = parseMaybeJson(res.data);
@@ -333,7 +376,13 @@ export async function apiFetch<T = unknown>(
           clearTimeout(probeTimer);
         }
       }
-      throw new ApiError(buildNetworkErrorMessage(serverBaseUrl || window.location.origin), 0);
+      throw new ApiError(
+        buildNetworkErrorMessage(
+          serverBaseUrl || window.location.origin,
+          formatSourceError('web', err)
+        ),
+        0
+      );
     }
     throw err;
   }
