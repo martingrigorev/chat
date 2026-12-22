@@ -157,19 +157,37 @@ export const VoicePlayer: React.FC<VoicePlayerProps> = ({
   );
 };
 
-interface VideoNotePlayerProps {
-  src: string;
-  durationHint?: number | null;
+function withFirstFrameFragment(rawUrl: string): string {
+  if (!rawUrl) return rawUrl;
+  if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:') || rawUrl.includes('#')) {
+    return rawUrl;
+  }
+  return `${rawUrl}#t=0.001`;
 }
 
-export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationHint }) => {
+interface VideoNotePlayerProps {
+  src: string;
+  posterUrl?: string | null;
+  durationHint?: number | null;
+  uploadProgress?: number;
+}
+
+export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({
+  src,
+  posterUrl,
+  durationHint,
+  uploadProgress,
+}) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   const [muted, setMuted] = useState(false);
   const [progress, setProgress] = useState(0);
   const [remaining, setRemaining] = useState(durationHint || 0);
   const [expanded, setExpanded] = useState(false);
   const url = resolveApiUrl(src);
+  const mediaSrc = useMemo(() => withFirstFrameFragment(url), [url]);
+  const resolvedPoster = posterUrl ? resolveApiUrl(posterUrl) : undefined;
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -197,15 +215,19 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
         <div
           onClick={togglePlay}
           className="relative h-full w-full overflow-hidden rounded-full cursor-pointer shadow-md"
-          style={{ backgroundColor: '#000' }}
+          style={{ backgroundColor: 'var(--bg-input)' }}
         >
           <video
             ref={videoRef}
-            src={url}
+            src={mediaSrc}
+            poster={resolvedPoster}
             playsInline
             muted={muted}
-            preload="metadata"
-            onPlay={() => setPlaying(true)}
+            preload="auto"
+            onPlay={() => {
+              setPlaying(true);
+              setHasStarted(true);
+            }}
             onPause={() => setPlaying(false)}
             onEnded={() => {
               setPlaying(false);
@@ -213,7 +235,8 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
               setRemaining(durationHint || 0);
             }}
             onLoadedMetadata={(e) => {
-              const d = e.currentTarget.duration;
+              const v = e.currentTarget;
+              const d = v.duration;
               if (Number.isFinite(d) && d > 0) setRemaining(d);
             }}
             onTimeUpdate={(e) => {
@@ -225,10 +248,19 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
             className="h-full w-full object-cover"
           />
 
-          {!playing && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition-opacity">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm">
-                <Play className="h-6 w-6 fill-current ml-0.5" />
+          {/* Crisp first-frame poster stays visible on WebView until video playback starts */}
+          {resolvedPoster && !hasStarted && (
+            <img
+              src={resolvedPoster}
+              alt=""
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            />
+          )}
+
+          {uploadProgress != null && uploadProgress < 100 && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+              <div className="rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium font-mono-num text-white backdrop-blur-sm">
+                {uploadProgress}%
               </div>
             </div>
           )}
@@ -245,7 +277,7 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="rgba(255,255,255,0.28)"
+            stroke="rgba(255,255,255,0.32)"
             strokeWidth={3}
           />
           {progress > 0 && (
@@ -275,7 +307,7 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
             e.stopPropagation();
             setMuted((m) => !m);
           }}
-          className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+          className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
           title={muted ? 'Включить звук' : 'Выключить звук'}
         >
           {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
@@ -288,7 +320,7 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
             videoRef.current?.pause();
             setExpanded(true);
           }}
-          className="absolute top-2.5 left-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+          className="absolute top-2.5 left-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
           title="Открыть крупнее"
         >
           <Maximize2 className="h-3.5 w-3.5" />
@@ -303,16 +335,118 @@ export const VideoNotePlayer: React.FC<VideoNotePlayerProps> = ({ src, durationH
           <button
             type="button"
             onClick={() => setExpanded(false)}
-            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            className="absolute right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            style={{ top: 'max(1rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
           >
             <X className="h-5 w-5" />
           </button>
           <div
             onClick={(e) => e.stopPropagation()}
             className="h-[min(82vw,420px)] w-[min(82vw,420px)] overflow-hidden rounded-full shadow-2xl border-2 border-white/20"
+            style={{ backgroundColor: 'var(--bg-input)' }}
           >
-            <video src={url} controls autoPlay playsInline className="h-full w-full object-cover" />
+            <video
+              src={url}
+              poster={resolvedPoster}
+              controls
+              autoPlay
+              playsInline
+              className="h-full w-full object-cover"
+            />
           </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+interface VideoMessagePlayerProps {
+  src: string;
+  posterUrl?: string | null;
+  durationHint?: number | null;
+  fileName?: string;
+  uploadProgress?: number;
+}
+
+export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
+  src,
+  posterUrl,
+  durationHint,
+  fileName,
+  uploadProgress,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [duration, setDuration] = useState(durationHint || 0);
+  const url = resolveApiUrl(src);
+  const mediaSrc = useMemo(() => withFirstFrameFragment(url), [url]);
+  const resolvedPoster = posterUrl ? resolveApiUrl(posterUrl) : undefined;
+
+  return (
+    <>
+      <div
+        onClick={() => setOpen(true)}
+        className="relative mb-1 overflow-hidden rounded-xl cursor-pointer max-w-[300px] min-w-[180px]"
+        style={{ backgroundColor: 'var(--bg-input)' }}
+      >
+        {resolvedPoster ? (
+          <img
+            src={resolvedPoster}
+            alt={fileName || 'video'}
+            loading="lazy"
+            decoding="async"
+            className="block max-h-[320px] w-full rounded-xl object-cover"
+          />
+        ) : (
+          <video
+            src={mediaSrc}
+            muted
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d) && d > 0) setDuration(d);
+            }}
+            className="block max-h-[320px] w-full rounded-xl object-cover"
+          />
+        )}
+
+        {duration > 0 && (
+          <div className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium font-mono-num text-white backdrop-blur-sm">
+            {formatDuration(duration)}
+          </div>
+        )}
+
+        {uploadProgress != null && uploadProgress < 100 && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+            <div className="rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium font-mono-num text-white backdrop-blur-sm">
+              {uploadProgress}%
+            </div>
+          </div>
+        )}
+      </div>
+
+      {open && (
+        <div
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/88 p-4 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="absolute right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            style={{ top: 'max(1rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <video
+            src={url}
+            poster={resolvedPoster}
+            controls
+            autoPlay
+            playsInline
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-[94vw] rounded-xl shadow-2xl"
+          />
         </div>
       )}
     </>

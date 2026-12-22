@@ -195,3 +195,106 @@ export async function prepareImageForUpload(file: File): Promise<PreparedImage> 
     mimeType: file.type || 'image/jpeg',
   };
 }
+
+export interface VideoFramePreview {
+  thumbnailBlob?: Blob;
+  previewDataUrl?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}
+
+export async function captureLiveVideoFrame(
+  video: HTMLVideoElement,
+  mirror = false,
+  maxSide = 480
+): Promise<VideoFramePreview> {
+  const srcW = video.videoWidth;
+  const srcH = video.videoHeight;
+  if (!srcW || !srcH) return {};
+
+  const size = fitDimensions(srcW, srcH, maxSide);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { width: srcW, height: srcH };
+
+    if (mirror) {
+      ctx.translate(size.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, size.width, size.height);
+
+    const blob = await canvasToBlob(canvas, 'image/jpeg', 0.78);
+    let previewDataUrl: string | undefined;
+    try {
+      previewDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    } catch {
+      // ignore
+    }
+    return {
+      thumbnailBlob: blob && blob.size > 0 ? blob : undefined,
+      previewDataUrl,
+      width: srcW,
+      height: srcH,
+    };
+  } catch {
+    return { width: srcW, height: srcH };
+  }
+}
+
+export function extractVideoFirstFrame(file: Blob, maxSide = 480): Promise<VideoFramePreview> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    let done = false;
+
+    const finish = (res: VideoFramePreview) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(url);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => finish({}), 3000);
+
+    const grab = async () => {
+      const frame = await captureLiveVideoFrame(video, false, maxSide);
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined;
+      finish({ ...frame, durationSec: dur });
+    };
+
+    video.onerror = () => finish({});
+    video.onloadeddata = () => {
+      const targetTime =
+        Number.isFinite(video.duration) && video.duration > 0.2 ? Math.min(0.08, video.duration / 4) : 0;
+      if (targetTime > 0 && video.currentTime < targetTime) {
+        video.onseeked = () => void grab();
+        try {
+          video.currentTime = targetTime;
+          return;
+        } catch {
+          // fallback to current frame
+        }
+      }
+      void grab();
+    };
+    video.src = url;
+  });
+}

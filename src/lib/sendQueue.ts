@@ -92,12 +92,22 @@ export function attachQueueCallbacks(cb: QueueCallbacks | null): void {
 }
 
 export function makeOptimisticMessage(item: OutboxItem, me: UserDTO, replyTo: MessageDTO['replyTo'] = null): MessageDTO {
+  const isVideoFile =
+    item.type === 'video_note' ||
+    item.fileCategory === 'video' ||
+    Boolean(item.fileMimeType?.startsWith('video/'));
   const localPreviewUrl =
     item.type === 'image' && item.previewDataUrl
       ? item.previewDataUrl
-      : item.fileBlob && (item.type === 'image' || item.type === 'voice' || item.type === 'video_note')
+      : item.fileBlob && (item.type === 'image' || item.type === 'voice' || isVideoFile)
         ? URL.createObjectURL(item.fileBlob)
         : undefined;
+  const thumbPreviewUrl =
+    item.type === 'image'
+      ? localPreviewUrl || null
+      : isVideoFile && item.previewDataUrl
+        ? item.previewDataUrl
+        : null;
 
   return {
     id: -Math.abs(item.createdAt % 1_000_000_000) - Math.floor(Math.random() * 1000),
@@ -123,7 +133,7 @@ export function makeOptimisticMessage(item: OutboxItem, me: UserDTO, replyTo: Me
           width: item.width ?? null,
           height: item.height ?? null,
           url: localPreviewUrl || '',
-          thumbUrl: localPreviewUrl || null,
+          thumbUrl: thumbPreviewUrl,
         }
       : null,
     reactions: [],

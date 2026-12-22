@@ -74,15 +74,15 @@ import {
   retryQueuedMessage,
   type OutboxItem,
 } from './lib/sendQueue';
-import { prepareImageForUpload } from './lib/imagePrep';
+import { extractVideoFirstFrame, prepareImageForUpload } from './lib/imagePrep';
 import { loadSettings, saveAndApplySettings, type AppSettings } from './lib/settings';
 import { applyTheme, getSavedTheme } from './lib/themes';
 import { AuthScreen } from './components/AuthScreen';
 import { Avatar, ChatLogo } from './components/ChatLogo';
 import { EmojiPicker } from './components/EmojiPicker';
 import { checkKolobangaOnly, formatKolobangaPreview, MessageText } from './components/Kolobanga';
-import { VideoNotePlayer, VoicePlayer } from './components/MediaMessages';
-import { MediaRecorderBar } from './components/MediaRecorderBar';
+import { VideoMessagePlayer, VideoNotePlayer, VoicePlayer } from './components/MediaMessages';
+import { MediaRecorderBar, type MediaRecorderControl } from './components/MediaRecorderBar';
 import { AdminModal, ChatInfoModal, NewGroupModal, ProfileModal } from './components/Modals';
 import { ThemeSelector } from './components/ThemeSelector';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -164,7 +164,17 @@ export default function App() {
   const [replyTo, setReplyTo] = useState<MessageDTO | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageDTO | null>(null);
   const [recordMode, setRecordMode] = useState<'voice' | 'video_note' | null>(null);
-  const [preferredRecButton, setPreferredRecButton] = useState<'voice' | 'video_note'>('voice');
+  const [recordLocked, setRecordLocked] = useState(true);
+  const [slideCancelOffset, setSlideCancelOffset] = useState(0);
+  const [slideLockOffset, setSlideLockOffset] = useState(0);
+  const [preferredRecButton, setPreferredRecButton] = useState<'voice' | 'video_note'>(() => {
+    try {
+      return localStorage.getItem('chat_rec_mode') === 'video_note' ? 'video_note' : 'voice';
+    } catch {
+      return 'voice';
+    }
+  });
+  const [recModeBump, setRecModeBump] = useState(0);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [queueCount, setQueueCount] = useState(0);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -194,6 +204,18 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const typingThrottleRef = useRef<number>(0);
+  const recorderControlRef = useRef<MediaRecorderControl | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recordLockedRef = useRef(true);
+  recordLockedRef.current = recordLocked;
+  const gestureRef = useRef<{
+    active: boolean;
+    startedRec: boolean;
+    startX: number;
+    startY: number;
+    pointerId: number;
+    cleanup?: () => void;
+  }>({ active: false, startedRec: false, startX: 0, startY: 0, pointerId: -1 });
 
   activeChatIdRef.current = activeChatId;
   meRef.current = me;
@@ -845,6 +867,8 @@ export default function App() {
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
       const isImg = file.type.startsWith('image/');
+      const isVideo =
+        file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|3gp|mkv)$/i.test(file.name);
       const clientId = crypto.randomUUID();
 
       let item: OutboxItem;
@@ -864,6 +888,26 @@ export default function App() {
           fileMimeType: prepared.mimeType,
           width: prepared.width,
           height: prepared.height,
+          createdAt: baseTime + i,
+          attempts: 0,
+        };
+      } else if (isVideo) {
+        const preview = await extractVideoFirstFrame(file, 480);
+        item = {
+          clientId,
+          chatId: activeChatId,
+          type: 'file',
+          text: i === 0 ? captionText : '',
+          replyToId: i === 0 ? replyTargetId : null,
+          fileBlob: file,
+          thumbBlob: preview.thumbnailBlob,
+          previewDataUrl: preview.previewDataUrl,
+          fileName: file.name,
+          fileCategory: 'video',
+          fileMimeType: file.type || 'video/mp4',
+          durationSec: preview.durationSec,
+          width: preview.width,
+          height: preview.height,
           createdAt: baseTime + i,
           attempts: 0,
         };
@@ -892,11 +936,30 @@ export default function App() {
     }
   };
 
-  const handleRecordedMedia = async (blob: Blob, durationSec: number, mimeType: string) => {
+  const handleRecordedMedia = async (
+    blob: Blob,
+    durationSec: number,
+    mimeType: string,
+    thumbBlob?: Blob,
+    previewDataUrl?: string
+  ) => {
     const mode = recordMode;
     setRecordMode(null);
+    setRecordLocked(true);
+    setSlideCancelOffset(0);
+    setSlideLockOffset(0);
     if (!mode || !activeChatId || !me) return;
-    const ext = mimeType.includes('ogg') ? '.ogg' : mimeType.includes('mp4') ? '.mp4' : '.webm';
+    const ext = mimeType.includes('ogg')
+      ? '.ogg'
+      : mimeType.includes('3gp')
+        ? '.3gp'
+        : mimeType.includes('aac')
+          ? '.aac'
+          : mimeType.includes('mp4')
+            ? mode === 'voice'
+              ? '.m4a'
+              : '.mp4'
+            : '.webm';
     const item: OutboxItem = {
       clientId: crypto.randomUUID(),
       chatId: activeChatId,
@@ -904,6 +967,8 @@ export default function App() {
       text: '',
       replyToId: replyTo?.id && replyTo.id > 0 ? replyTo.id : null,
       fileBlob: blob,
+      thumbBlob,
+      previewDataUrl,
       fileName: `${mode}_${Date.now()}${ext}`,
       fileCategory: mode === 'voice' ? 'voice' : 'video',
       fileMimeType: mimeType,
@@ -915,6 +980,119 @@ export default function App() {
     setMessagesByChat((prev) => ({ ...prev, [activeChatId]: [...(prev[activeChatId] || []), makeOptimisticMessage(item, me)] }));
     playSendSound();
     await enqueueMessage(item);
+  };
+
+  const toggleRecButtonMode = useCallback(() => {
+    setPreferredRecButton((prev) => {
+      const next = prev === 'voice' ? 'video_note' : 'voice';
+      try {
+        localStorage.setItem('chat_rec_mode', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setRecModeBump((n) => n + 1);
+  }, []);
+
+  const handleRecButtonPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!activeChat || recordMode) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    gestureRef.current.cleanup?.();
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    const modeToStart = preferredRecButton;
+    const chatIdForTyping = activeChat.id;
+
+    const cleanup = () => {
+      if (holdTimerRef.current) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      gestureRef.current.active = false;
+      gestureRef.current.cleanup = undefined;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId || !gestureRef.current.active) return;
+      if (!gestureRef.current.startedRec || recordLockedRef.current) return;
+      const dx = Math.max(0, startX - ev.clientX);
+      const dy = Math.max(0, startY - ev.clientY);
+      setSlideCancelOffset(dx);
+      setSlideLockOffset(dy);
+
+      if (dx > 85) {
+        cleanup();
+        setSlideCancelOffset(0);
+        setSlideLockOffset(0);
+        setRecordLocked(true);
+        recorderControlRef.current?.cancel();
+      } else if (dy > 65) {
+        cleanup();
+        setSlideCancelOffset(0);
+        setSlideLockOffset(0);
+        setRecordLocked(true);
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId || !gestureRef.current.active) return;
+      const wasRecording = gestureRef.current.startedRec;
+      cleanup();
+      setSlideCancelOffset(0);
+      setSlideLockOffset(0);
+
+      if (!wasRecording) {
+        toggleRecButtonMode();
+      } else if (!recordLockedRef.current) {
+        recorderControlRef.current?.stopAndSend();
+      }
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId || !gestureRef.current.active) return;
+      const wasRecording = gestureRef.current.startedRec;
+      cleanup();
+      setSlideCancelOffset(0);
+      setSlideLockOffset(0);
+      setRecordLocked(true);
+      if (wasRecording) {
+        recorderControlRef.current?.cancel();
+      }
+    };
+
+    gestureRef.current = {
+      active: true,
+      startedRec: false,
+      startX,
+      startY,
+      pointerId,
+      cleanup,
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+
+    holdTimerRef.current = setTimeout(() => {
+      if (!gestureRef.current.active) return;
+      gestureRef.current.startedRec = true;
+      setSlideCancelOffset(0);
+      setSlideLockOffset(0);
+      setRecordLocked(false);
+      emitTyping(chatIdForTyping, modeToStart);
+      setRecordMode(modeToStart);
+    }, 220);
   };
 
   const handleToggleReaction = async (msgId: number, emoji: string) => {
@@ -1704,7 +1882,12 @@ export default function App() {
                               </div>
 
                               {isVideoNote && msg.file ? (
-                                <VideoNotePlayer src={msg.localPreviewUrl || msg.file.url} durationHint={msg.file.durationSec} />
+                                <VideoNotePlayer
+                                  src={msg.localPreviewUrl || msg.file.url}
+                                  posterUrl={msg.file.thumbUrl}
+                                  durationHint={msg.file.durationSec}
+                                  uploadProgress={msg.status === 'sending' ? msg.uploadProgress : undefined}
+                                />
                               ) : (
                                 <div
                                   onClick={(e) => {
@@ -1872,25 +2055,35 @@ export default function App() {
                                   )}
 
                                   {group.kind === 'single' && msg.type === 'file' && msg.file && (
-                                    <a
-                                      href={msg.id > 0 ? resolveApiUrl(`${msg.file.url}&download=1`) : undefined}
-                                      download={msg.file.originalName}
-                                      className="flex items-center gap-2.5 rounded-xl py-0.5 pr-1 min-w-[180px]"
-                                    >
-                                      <div
-                                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-                                        style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
+                                    msg.file.mimeType.startsWith('video/') || msg.file.category === 'video' ? (
+                                      <VideoMessagePlayer
+                                        src={msg.localPreviewUrl || msg.file.url}
+                                        posterUrl={msg.file.thumbUrl}
+                                        durationHint={msg.file.durationSec}
+                                        fileName={msg.file.originalName}
+                                        uploadProgress={msg.status === 'sending' ? msg.uploadProgress : undefined}
+                                      />
+                                    ) : (
+                                      <a
+                                        href={msg.id > 0 ? resolveApiUrl(`${msg.file.url}&download=1`) : undefined}
+                                        download={msg.file.originalName}
+                                        className="flex items-center gap-2.5 rounded-xl py-0.5 pr-1 min-w-[180px]"
                                       >
-                                        {msg.status === 'sending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
-                                      </div>
-                                      <div className="flex-1 min-w-0">
-                                        <div className="truncate text-xs font-medium">{msg.file.originalName}</div>
-                                        <div className="text-[10px] font-mono-num" style={{ color: 'var(--text-secondary)' }}>
-                                          {formatBytes(msg.file.sizeBytes)}
+                                        <div
+                                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                                          style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
+                                        >
+                                          {msg.status === 'sending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
                                         </div>
-                                      </div>
-                                      {msg.id > 0 && <Download className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />}
-                                    </a>
+                                        <div className="flex-1 min-w-0">
+                                          <div className="truncate text-xs font-medium">{msg.file.originalName}</div>
+                                          <div className="text-[10px] font-mono-num" style={{ color: 'var(--text-secondary)' }}>
+                                            {formatBytes(msg.file.sizeBytes)}
+                                          </div>
+                                        </div>
+                                        {msg.id > 0 && <Download className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />}
+                                      </a>
+                                    )
                                   )}
 
                                   {albumCaption && (
@@ -1915,12 +2108,20 @@ export default function App() {
                                           onClick={() => void retryQueuedMessage(lastAlbumMsg.clientId)}
                                           className="flex items-center gap-0.5"
                                           style={{ color: 'var(--danger)' }}
+                                          title={lastAlbumMsg.error || t(lang, 'retry')}
                                         >
                                           <AlertCircle className="h-3 w-3" />
                                           <RefreshCw className="h-3 w-3" />
                                         </button>
                                       ) : lastAlbumMsg.status === 'queued' || lastAlbumMsg.status === 'sending' || lastAlbumMsg.id < 0 ? (
-                                        <Clock className="h-3 w-3 opacity-80" />
+                                        <button
+                                          type="button"
+                                          onClick={() => void retryQueuedMessage(lastAlbumMsg.clientId)}
+                                          className="flex items-center gap-0.5"
+                                          title={lastAlbumMsg.error || t(lang, 'queue')}
+                                        >
+                                          <Clock className="h-3 w-3 opacity-80" />
+                                        </button>
                                       ) : lastAlbumMsg.readByAll || lastAlbumMsg.status === 'read' ? (
                                         <CheckCheck className="h-3.5 w-3.5" />
                                       ) : (
@@ -1928,23 +2129,61 @@ export default function App() {
                                       )
                                     )}
                                   </div>
+                                  {outgoing && lastAlbumMsg.error && (lastAlbumMsg.status === 'failed' || lastAlbumMsg.status === 'queued') && (
+                                    <div
+                                      className={`mt-1 text-[10px] leading-tight break-words max-w-[260px] ${group.kind === 'album' ? 'px-1.5 pb-1' : ''}`}
+                                      style={{ color: 'var(--danger)' }}
+                                    >
+                                      {lastAlbumMsg.error}
+                                    </div>
+                                  )}
                                 </div>
                               )}
 
                               {isVideoNote && (
-                                <div
-                                  className="mt-1 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono-num backdrop-blur-sm"
-                                  style={{ backgroundColor: 'var(--bg-date-pill)', color: 'var(--text-bubble-system)' }}
-                                >
-                                  <span>{formatTime(msg.createdAt)}</span>
-                                  {outgoing &&
-                                    (msg.status === 'queued' || msg.status === 'sending' || msg.id < 0 ? (
-                                      <Clock className="h-3 w-3" />
-                                    ) : msg.readByAll ? (
-                                      <CheckCheck className="h-3 w-3" />
-                                    ) : (
-                                      <Check className="h-3 w-3" />
-                                    ))}
+                                <div className="mt-1 flex flex-col items-end gap-0.5">
+                                  <div
+                                    className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono-num backdrop-blur-sm"
+                                    style={{ backgroundColor: 'var(--bg-date-pill)', color: 'var(--text-bubble-system)' }}
+                                  >
+                                    <span>{formatTime(msg.createdAt)}</span>
+                                    {outgoing &&
+                                      (msg.status === 'failed' ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void retryQueuedMessage(msg.clientId)}
+                                          className="flex items-center gap-0.5"
+                                          style={{ color: 'var(--danger)' }}
+                                          title={msg.error || t(lang, 'retry')}
+                                        >
+                                          <AlertCircle className="h-3 w-3" />
+                                          <RefreshCw className="h-3 w-3" />
+                                        </button>
+                                      ) : msg.status === 'queued' || msg.status === 'sending' || msg.id < 0 ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void retryQueuedMessage(msg.clientId)}
+                                          title={msg.error || t(lang, 'queue')}
+                                        >
+                                          <Clock className="h-3 w-3" />
+                                        </button>
+                                      ) : msg.readByAll ? (
+                                        <CheckCheck className="h-3 w-3" />
+                                      ) : (
+                                        <Check className="h-3 w-3" />
+                                      ))}
+                                  </div>
+                                  {outgoing && msg.error && (msg.status === 'failed' || msg.status === 'queued') && (
+                                    <div
+                                      className="rounded-lg px-2 py-0.5 text-[10px] leading-tight break-words max-w-[220px]"
+                                      style={{
+                                        color: 'var(--danger)',
+                                        backgroundColor: 'color-mix(in srgb, var(--danger) 12%, transparent)',
+                                      }}
+                                    >
+                                      {msg.error}
+                                    </div>
+                                  )}
                                 </div>
                               )}
 
@@ -2022,8 +2261,19 @@ export default function App() {
                   <MediaRecorderBar
                     mode={recordMode}
                     lang={lang}
-                    onCancel={() => setRecordMode(null)}
-                    onRecorded={(blob, dur, mime) => void handleRecordedMedia(blob, dur, mime)}
+                    locked={recordLocked}
+                    slideCancelOffset={slideCancelOffset}
+                    slideLockOffset={slideLockOffset}
+                    controlRef={recorderControlRef}
+                    onCancel={() => {
+                      setRecordMode(null);
+                      setRecordLocked(true);
+                      setSlideCancelOffset(0);
+                      setSlideLockOffset(0);
+                    }}
+                    onRecorded={(blob, dur, mime, thumbBlob, previewDataUrl) =>
+                      void handleRecordedMedia(blob, dur, mime, thumbBlob, previewDataUrl)
+                    }
                     onError={(m) => pushToast({ title: t(lang, 'recError'), body: m, variant: 'error' })}
                   />
                 ) : (
@@ -2031,7 +2281,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setEmojiOpen((v) => !v)}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+                      className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full"
                       style={{ color: emojiOpen ? 'var(--accent)' : 'var(--text-secondary)' }}
                     >
                       <Smile className="h-5 w-5" />
@@ -2040,7 +2290,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+                      className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full"
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       <Paperclip className="h-5 w-5" />
@@ -2077,33 +2327,45 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => void handleSendText()}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-95 transition-transform"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-95 transition-transform"
                         style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
+                        aria-label={t(lang, 'ok')}
                       >
-                        {editingMsg ? <Check className="h-4.5 w-4.5" /> : <Send className="h-4 w-4 ml-0.5" />}
+                        {editingMsg ? <Check className="h-5 w-5" /> : <Send className="h-4.5 w-4.5 ml-0.5" />}
                       </button>
                     ) : (
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setPreferredRecButton((m) => (m === 'voice' ? 'video_note' : 'voice'))}
-                          className="flex h-8 w-8 items-center justify-center rounded-full"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          {preferredRecButton === 'voice' ? <Video className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            emitTyping(activeChat.id, preferredRecButton);
-                            setRecordMode(preferredRecButton);
-                          }}
-                          className="flex h-9 w-9 items-center justify-center rounded-full active:scale-95 transition-transform"
-                          style={{ backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }}
-                        >
-                          {preferredRecButton === 'voice' ? <Mic className="h-4.5 w-4.5" /> : <Video className="h-4.5 w-4.5" />}
-                        </button>
-                      </div>
+                      <button
+                        key={recModeBump}
+                        type="button"
+                        onPointerDown={handleRecButtonPointerDown}
+                        onContextMenu={(e) => e.preventDefault()}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-95 transition-transform select-none animate-chat-pop"
+                        style={{
+                          backgroundColor: 'var(--accent)',
+                          color: 'var(--text-on-accent)',
+                          touchAction: 'none',
+                        }}
+                        title={
+                          preferredRecButton === 'voice'
+                            ? lang === 'ru'
+                              ? 'Нажатие — видеокружок, удержание — запись голоса'
+                              : lang === 'es'
+                                ? 'Toque — video, mantener — audio'
+                                : 'Tap to switch to video, hold to record voice'
+                            : lang === 'ru'
+                              ? 'Нажатие — голосовое, удержание — запись видео'
+                              : lang === 'es'
+                                ? 'Toque — audio, mantener — video'
+                                : 'Tap to switch to voice, hold to record video'
+                        }
+                        aria-label={preferredRecButton === 'voice' ? t(lang, 'voiceMsg') : t(lang, 'videoMsg')}
+                      >
+                        {preferredRecButton === 'voice' ? (
+                          <Mic className="h-5 w-5" />
+                        ) : (
+                          <Video className="h-5 w-5" />
+                        )}
+                      </button>
                     )}
                   </>
                 )}

@@ -401,7 +401,22 @@ export async function apiFetch<T = unknown>(
   return data as T;
 }
 
-export function uploadFileWithProgress<T = unknown>(
+const NATIVE_BASE64_UPLOAD_MAX_BYTES = 14 * 1024 * 1024;
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл для отправки'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function uploadFileViaXhr<T = unknown>(
   file: Blob,
   filename: string,
   metadata: {
@@ -416,6 +431,7 @@ export function uploadFileWithProgress<T = unknown>(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', resolveApiUrl('/api/files/upload'), true);
+    xhr.timeout = 60000;
     xhr.withCredentials = !serverBaseUrl;
     if (authTokenInMemory) {
       xhr.setRequestHeader('Authorization', `Bearer ${authTokenInMemory}`);
@@ -445,7 +461,7 @@ export function uploadFileWithProgress<T = unknown>(
       }
     };
 
-    xhr.onerror = () => reject(new ApiError('Нет соединения с сервером', 0));
+    xhr.onerror = () => reject(new ApiError('Нет соединения при загрузке файла [web]', 0));
     xhr.ontimeout = () => reject(new ApiError('Таймаут загрузки файла', 0));
 
     const form = new FormData();
@@ -459,4 +475,82 @@ export function uploadFileWithProgress<T = unknown>(
     if (metadata.height != null) form.append('height', String(metadata.height));
     xhr.send(form);
   });
+}
+
+export async function uploadFileWithProgress<T = unknown>(
+  file: Blob,
+  filename: string,
+  metadata: {
+    category?: string;
+    durationSec?: number;
+    width?: number;
+    height?: number;
+    thumbBlob?: Blob;
+  },
+  onProgress?: (pct: number) => void
+): Promise<T> {
+  const nativeHttp = serverBaseUrl ? getNativeHttp() : null;
+
+  // On Android APK, upload voice/video/images via native CapacitorHttp JSON base64
+  // to bypass WebView CORS/OPTIONS preflight issues that stall uploads in queue.
+  if (nativeHttp && file.size <= NATIVE_BASE64_UPLOAD_MAX_BYTES) {
+    try {
+      onProgress?.(10);
+      const dataBase64 = await blobToBase64(file);
+      const thumbBase64 = metadata.thumbBlob ? await blobToBase64(metadata.thumbBlob) : undefined;
+      onProgress?.(40);
+
+      const headerRecord: Record<string, string> = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+      if (authTokenInMemory) {
+        headerRecord.Authorization = `Bearer ${authTokenInMemory}`;
+      }
+
+      const res = await nativeHttp.request({
+        url: resolveApiUrl('/api/files/upload-base64'),
+        method: 'POST',
+        headers: headerRecord,
+        data: {
+          dataBase64,
+          ...(thumbBase64 ? { thumbBase64 } : {}),
+          fileName: filename,
+          mimeType: file.type || 'application/octet-stream',
+          category: metadata.category,
+          durationSec: metadata.durationSec,
+          width: metadata.width,
+          height: metadata.height,
+        },
+        responseType: 'text',
+        connectTimeout: 15000,
+        readTimeout: 60000,
+      });
+
+      const data = parseMaybeJson(res.data);
+      if (res.status === 404) {
+        // Older server without upload-base64 endpoint: fall back to XHR multipart
+        return await uploadFileViaXhr<T>(file, filename, metadata, onProgress);
+      }
+      if (res.status < 200 || res.status >= 300) {
+        const msg =
+          typeof data === 'object' && data && 'error' in data
+            ? String((data as { error: string }).error)
+            : `Ошибка загрузки (${res.status})`;
+        throw new ApiError(msg, res.status);
+      }
+      onProgress?.(100);
+      return data as T;
+    } catch (err) {
+      if (err instanceof ApiError && err.status !== 0) {
+        throw err;
+      }
+      throw new ApiError(
+        `Ошибка загрузки файла [${formatSourceError('native', err)}]`,
+        0
+      );
+    }
+  }
+
+  return uploadFileViaXhr<T>(file, filename, metadata, onProgress);
 }

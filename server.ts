@@ -2282,7 +2282,7 @@ app.post('/api/files/upload', requireAuth, uploadFields, (req: AuthedRequest, re
     fs.renameSync(file.path, absPath);
 
     let thumbRelPath: string | null = null;
-    if (thumbFile && category === 'images') {
+    if (thumbFile && (category === 'images' || category === 'video')) {
       try {
         const thumbExt = sanitizeExtension(thumbFile.originalname, (thumbFile.mimetype || 'image/jpeg').toLowerCase());
         const t = buildThumbnailRelativePath(fileId, thumbExt === '.webp' || thumbExt === '.png' ? thumbExt : '.jpg');
@@ -2326,6 +2326,107 @@ app.post('/api/files/upload', requireAuth, uploadFields, (req: AuthedRequest, re
     } catch {
       // ignore
     }
+    res.status(500).json({ error: (err as Error).message || 'Ошибка сохранения файла' });
+  }
+});
+
+const uploadBase64Parser = express.json({ limit: '25mb' });
+
+app.post('/api/files/upload-base64', requireAuth, uploadBase64Parser, (req: AuthedRequest, res) => {
+  try {
+    const body = (req.body || {}) as {
+      dataBase64?: string;
+      thumbBase64?: string;
+      fileName?: string;
+      mimeType?: string;
+      category?: string;
+      durationSec?: number | string | null;
+      width?: number | string | null;
+      height?: number | string | null;
+    };
+
+    const rawData = typeof body.dataBase64 === 'string' ? body.dataBase64 : '';
+    if (!rawData) {
+      res.status(400).json({ error: 'Файл не передан' });
+      return;
+    }
+
+    const cleanBase64 = rawData.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0) {
+      res.status(400).json({ error: 'Пустой файл' });
+      return;
+    }
+    if (buffer.length > MAX_UPLOAD_BYTES) {
+      res.status(413).json({
+        error: `Файл превышает лимит ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} МБ`,
+      });
+      return;
+    }
+
+    const requestedCat = String(body.category || '');
+    const mime = String(body.mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+    let category: FileCategory = 'files';
+
+    if (requestedCat === 'avatars' && mime.startsWith('image/')) {
+      category = 'avatars';
+    } else if (requestedCat === 'voice' || mime.startsWith('audio/')) {
+      category = 'voice';
+    } else if (requestedCat === 'video' || mime.startsWith('video/')) {
+      category = 'video';
+    } else if (requestedCat === 'images' || mime.startsWith('image/')) {
+      category = 'images';
+    } else {
+      category = 'files';
+    }
+
+    const fileName = String(body.fileName || 'file').slice(0, 200);
+    const ext = sanitizeExtension(fileName, mime);
+    const safeMime = mime === 'image/svg+xml' || mime === 'text/html' ? 'application/octet-stream' : mime;
+
+    const { fileId, relPath, absPath } = buildStructuredRelativePath(category, ext, req.user!.id);
+    fs.writeFileSync(absPath, buffer);
+
+    let thumbRelPath: string | null = null;
+    if (typeof body.thumbBase64 === 'string' && body.thumbBase64 && (category === 'images' || category === 'video')) {
+      try {
+        const cleanThumb = body.thumbBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+        const thumbBuf = Buffer.from(cleanThumb, 'base64');
+        if (thumbBuf.length > 0 && thumbBuf.length <= 2 * 1024 * 1024) {
+          const t = buildThumbnailRelativePath(fileId, '.jpg');
+          fs.writeFileSync(t.absPath, thumbBuf);
+          thumbRelPath = t.relPath;
+        }
+      } catch {
+        // ignore thumbnail write failure
+      }
+    }
+
+    const durationSec = body.durationSec != null && body.durationSec !== '' ? Number(body.durationSec) : null;
+    const width = body.width != null && body.width !== '' ? Number(body.width) : null;
+    const height = body.height != null && body.height !== '' ? Number(body.height) : null;
+
+    db.prepare(
+      `INSERT INTO files (id, uploader_id, category, storage_path, thumb_path, original_name, mime_type, size_bytes, duration_sec, width, height, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      fileId,
+      req.user!.id,
+      category,
+      relPath,
+      thumbRelPath,
+      String(fileName || `file${ext}`).slice(0, 200),
+      safeMime,
+      buffer.length,
+      durationSec && Number.isFinite(durationSec) ? durationSec : null,
+      width && Number.isFinite(width) ? Math.round(width) : null,
+      height && Number.isFinite(height) ? Math.round(height) : null,
+      Date.now()
+    );
+
+    const dto = serializeFile(fileId)!;
+    res.status(201).json({ file: dto });
+  } catch (err) {
     res.status(500).json({ error: (err as Error).message || 'Ошибка сохранения файла' });
   }
 });
