@@ -84,7 +84,8 @@ The server listens on `http://localhost:3000`. Health check endpoint: `GET /api/
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PORT` | `3000` | HTTP / WebSocket server port |
+| `PORT` | `3000` | Internal HTTP / WebSocket server port |
+| `HOST_PORT` | `3032` | External port on Synology (`docker-compose.synology.yml`) |
 | `DATA_DIR` | `/data` (Docker) / `./data` | Root directory for SQLite DB, uploads, and cache |
 | `TZ` | `Europe/Moscow` | Container timezone |
 | `PUID` / `PGID` | `1000` / `1000` | Owner UID/GID applied automatically to `/data` |

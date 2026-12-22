@@ -84,7 +84,8 @@ La aplicación estará disponible en `http://localhost:3000`. Verificación de e
 
 | Variable | Predeterminado | Descripción |
 | --- | --- | --- |
-| `PORT` | `3000` | Puerto del servidor HTTP / WebSocket |
+| `PORT` | `3000` | Puerto interno del servidor HTTP / WebSocket |
+| `HOST_PORT` | `3032` | Puerto externo en Synology (`docker-compose.synology.yml`) |
 | `DATA_DIR` | `/data` (Docker) / `./data` | Directorio de base SQLite, archivos y caché |
 | `TZ` | `Europe/Moscow` | Zona horaria del contenedor |
 | `PUID` / `PGID` | `1000` / `1000` | UID/GID propietario aplicado automáticamente a `/data` |

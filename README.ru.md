@@ -84,7 +84,8 @@ docker compose up -d --build
 
 | Переменная | По умолчанию | Описание |
 | --- | --- | --- |
-| `PORT` | `3000` | Порт HTTP / WebSocket сервера |
+| `PORT` | `3000` | Внутренний порт HTTP / WebSocket сервера |
+| `HOST_PORT` | `3032` | Внешний порт на Synology (`docker-compose.synology.yml`) |
 | `DATA_DIR` | `/data` (Docker) / `./data` | Путь к директории базы, файлов и кеша |
 | `TZ` | `Europe/Moscow` | Часовой пояс контейнера |
 | `PUID` / `PGID` | `1000` / `1000` | UID/GID владельца файлов в `/data` |
