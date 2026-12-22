@@ -749,6 +749,9 @@ const upload = multer({
 
 // ---------- Health Check (Docker / Synology) ----------
 app.get('/api/health', (_req, res) => {
+  if (!res.getHeader('Access-Control-Allow-Origin')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
   try {
     db.prepare('SELECT 1').get();
     res.json({ status: 'ok', time: Date.now() });

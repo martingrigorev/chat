@@ -756,18 +756,32 @@ export const ProfileModal: React.FC<{
             lang={lang}
             onToggle={() => onSettingsChange({ showGroupAvatars: !settings.showGroupAvatars })}
           />
-          <ToggleRow
-            label={t(lang, 'sound')}
-            value={sound}
-            lang={lang}
-            icon={sound ? <Volume2 className="h-4 w-4" style={{ color: 'var(--accent)' }} /> : <VolumeX className="h-4 w-4" style={{ color: 'var(--text-muted)' }} />}
-            onToggle={() => {
-              const next = !sound;
-              setSound(next);
-              setSoundEnabled(next);
-              if (next) playNotificationSound({ force: true });
-            }}
-          />
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <ToggleRow
+                label={t(lang, 'sound')}
+                value={sound}
+                lang={lang}
+                icon={sound ? <Volume2 className="h-4 w-4" style={{ color: 'var(--accent)' }} /> : <VolumeX className="h-4 w-4" style={{ color: 'var(--text-muted)' }} />}
+                onToggle={() => {
+                  const next = !sound;
+                  setSound(next);
+                  setSoundEnabled(next);
+                  if (next) playNotificationSound({ force: true });
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => playNotificationSound({ force: true })}
+              className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-85 active:scale-95"
+              style={{ backgroundColor: 'var(--bg-input)', color: 'var(--accent)' }}
+              title={t(lang, 'sound')}
+              aria-label={t(lang, 'sound')}
+            >
+              <Volume2 className="h-4 w-4" />
+            </button>
+          </div>
 
           <button
             type="button"
@@ -805,7 +819,7 @@ export const ProfileModal: React.FC<{
                   setServerUrl(e.target.value);
                   setNotice(null);
                 }}
-                placeholder="https://chat.martinbender.netcraze.pro"
+                placeholder="https://chat.example.com"
                 className="flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
                 style={{ backgroundColor: 'var(--bg-modal)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
               />

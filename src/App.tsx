@@ -59,6 +59,7 @@ import {
 import { LANG_LABELS, t, type Lang } from './lib/i18n';
 import {
   playNotificationSound,
+  playSendSound,
   sendSystemNotification,
   unlockNotificationAudio,
   updateUnreadBadge,
@@ -826,6 +827,7 @@ export default function App() {
       if (idx === -1) return prev;
       return [{ ...prev[idx], lastMessage: optimistic, updatedAt: optimistic.createdAt }, ...prev.filter((c) => c.id !== activeChatId)];
     });
+    playSendSound();
     await enqueueMessage(item);
   };
 
@@ -885,6 +887,7 @@ export default function App() {
         ...prev,
         [activeChatId]: [...(prev[activeChatId] || []), makeOptimisticMessage(item, me)],
       }));
+      if (i === 0) playSendSound();
       await enqueueMessage(item);
     }
   };
@@ -910,6 +913,7 @@ export default function App() {
     };
     setReplyTo(null);
     setMessagesByChat((prev) => ({ ...prev, [activeChatId]: [...(prev[activeChatId] || []), makeOptimisticMessage(item, me)] }));
+    playSendSound();
     await enqueueMessage(item);
   };
 

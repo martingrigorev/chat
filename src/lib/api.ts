@@ -105,7 +105,7 @@ export class ApiError extends Error {
 }
 
 function buildNetworkErrorMessage(targetUrl: string): string {
-  return `Нет соединения с сервером (${targetUrl}). Проверьте адрес (HTTPS), CORS и что сервер обновлён.`;
+  return `Нет соединения с сервером (${targetUrl}). Проверьте интернет/VPN, SSL-сертификат и доступность домена.`;
 }
 
 export async function testServerConnection(
@@ -117,11 +117,12 @@ export async function testServerConnection(
   const timer = setTimeout(() => controller.abort(), 8000);
 
   try {
+    // Simple CORS request (no custom headers, no cookies) so reverse proxies don't block OPTIONS preflight
     const res = await fetch(checkUrl, {
       method: 'GET',
       signal: controller.signal,
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'ChatApp' },
+      credentials: 'omit',
+      cache: 'no-store',
     });
     if (!res.ok) {
       return {
@@ -133,12 +134,39 @@ export async function testServerConnection(
     return { ok: true, normalizedUrl };
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    if (isAbort) {
+      return {
+        ok: false,
+        normalizedUrl,
+        error: `Таймаут подключения (${normalizedUrl || window.location.origin})`,
+      };
+    }
+    // Probe reachability without CORS to distinguish CORS/outdated server vs unreachable host
+    if (normalizedUrl) {
+      const probeCtrl = new AbortController();
+      const probeTimer = setTimeout(() => probeCtrl.abort(), 5000);
+      try {
+        await fetch(checkUrl, {
+          method: 'GET',
+          mode: 'no-cors',
+          signal: probeCtrl.signal,
+          cache: 'no-store',
+        });
+        return {
+          ok: false,
+          normalizedUrl,
+          error: `Сервер отвечает, но блокирует CORS. Обновите и перезапустите контейнер на Synology (server.ts).`,
+        };
+      } catch {
+        // Unreachable even without CORS
+      } finally {
+        clearTimeout(probeTimer);
+      }
+    }
     return {
       ok: false,
       normalizedUrl,
-      error: isAbort
-        ? `Таймаут подключения (${normalizedUrl || window.location.origin})`
-        : buildNetworkErrorMessage(normalizedUrl || window.location.origin),
+      error: buildNetworkErrorMessage(normalizedUrl || window.location.origin),
     };
   } finally {
     clearTimeout(timer);
@@ -150,7 +178,6 @@ export async function apiFetch<T = unknown>(
   options: RequestInit = {}
 ): Promise<T> {
   const headers = new Headers(options.headers || {});
-  headers.set('X-Requested-With', 'ChatApp');
   if (authTokenInMemory) {
     headers.set('Authorization', `Bearer ${authTokenInMemory}`);
   }
@@ -164,7 +191,8 @@ export async function apiFetch<T = unknown>(
     res = await fetch(targetUrl, {
       ...options,
       headers,
-      credentials: 'include',
+      // Remote APK/desktop clients authenticate via persisted Bearer token (avoids credentialed CORS blocks)
+      credentials: serverBaseUrl ? 'omit' : 'include',
     });
   } catch (err) {
     if (err instanceof TypeError || /failed to fetch|network/i.test((err as Error)?.message || '')) {
@@ -202,8 +230,7 @@ export function uploadFileWithProgress<T = unknown>(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', resolveApiUrl('/api/files/upload'), true);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader('X-Requested-With', 'ChatApp');
+    xhr.withCredentials = !serverBaseUrl;
     if (authTokenInMemory) {
       xhr.setRequestHeader('Authorization', `Bearer ${authTokenInMemory}`);
     }

@@ -258,7 +258,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 setServerUrl(e.target.value);
                 setServerStatus(null);
               }}
-              placeholder="https://chat.martinbender.netcraze.pro"
+              placeholder="https://chat.example.com"
               className="w-full min-w-0 rounded-xl border px-3 py-1.5 text-sm outline-none"
               style={{
                 backgroundColor: 'var(--bg-modal)',
