@@ -45,10 +45,14 @@ jobs:
         working-directory: android-app
         run: |
           npm install --legacy-peer-deps
-          if [ ! -d "android" ]; then
-            npx cap add android
+          if [ ! -f "../dist/index.html" ]; then
+            echo "ERROR: ../dist/index.html not found!"
+            exit 1
           fi
-          npx cap sync android
+          if [ ! -d "android" ]; then
+            npx --no-install cap add android
+          fi
+          npx --no-install cap sync android
 
       - name: Copy generated adaptive, mipmap & notification icons
         run: |
@@ -58,9 +62,8 @@ jobs:
 
       - name: Configure AndroidManifest permissions (Camera, Audio, Notifications, LAN)
         run: |
-          MANIFEST="android-app/android/app/src/main/AndroidManifest.xml"
           python3 - <<'PY'
-          import pathlib, re
+          import pathlib
           p = pathlib.Path("android-app/android/app/src/main/AndroidManifest.xml")
           txt = p.read_text(encoding="utf-8")
           perms = [
@@ -78,9 +81,13 @@ jobs:
           missing = [f'    <uses-permission android:name="{perm}" />' for perm in perms if perm not in txt]
           if missing:
               txt = txt.replace('</manifest>', '\n'.join(missing) + '\n</manifest>', 1)
+          attrs = []
+          if 'android:usesCleartextTraffic' not in txt:
+              attrs.append('        android:usesCleartextTraffic="true"')
           if 'android:networkSecurityConfig' not in txt:
-              txt = txt.replace('<application', '<application\n        android:usesCleartextTraffic="true"\n        android:networkSecurityConfig="@xml/network_security_config"', 1)
-          # Enable WebView camera/mic permissions via small notification channel meta
+              attrs.append('        android:networkSecurityConfig="@xml/network_security_config"')
+          if attrs:
+              txt = txt.replace('<application', '<application\n' + '\n'.join(attrs), 1)
           p.write_text(txt, encoding="utf-8")
           PY
 

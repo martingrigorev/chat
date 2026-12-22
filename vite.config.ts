@@ -122,7 +122,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: process.env.ENABLE_DEV_PWA === 'true',
           type: 'module',
         },
       }),
