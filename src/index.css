@@ -1,0 +1,470 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="coffee"], [data-theme="dracula"], [data-theme="monokai"], [data-theme="nord"], [data-theme="midnight"], .dark));
+
+/* ===== 1. Light (Classic Telegram) ===== */
+:root,
+[data-theme="light"] {
+  --bg-sidebar: #ffffff;
+  --bg-main: #c8dcf0;
+  --bg-header: #ffffff;
+  --bg-composer: #ffffff;
+  --bg-input: #f1f3f5;
+  --bg-hover: #f2f4f7;
+  --bg-active-chat: #3390ec;
+  --bg-active-chat-muted: #e8f3ff;
+  --bg-modal: #ffffff;
+  --bg-menu: #ffffff;
+  --bg-bubble-in: #ffffff;
+  --bg-bubble-out: #eeffde;
+  --bg-bubble-system: rgba(24, 58, 92, 0.36);
+  --bg-date-pill: rgba(24, 58, 92, 0.32);
+  --bg-reaction: rgba(51, 144, 236, 0.12);
+  --bg-reaction-active: rgba(51, 144, 236, 0.24);
+  --text-primary: #17212b;
+  --text-secondary: #707579;
+  --text-muted: #8b959e;
+  --text-on-accent: #ffffff;
+  --text-active-chat: #ffffff;
+  --text-bubble-in: #17212b;
+  --text-bubble-out: #17212b;
+  --text-bubble-system: #ffffff;
+  --text-time-in: #707579;
+  --text-time-out: #4fae4e;
+  --accent: #3390ec;
+  --accent-hover: #2580db;
+  --accent-soft: rgba(51, 144, 236, 0.12);
+  --danger: #e53935;
+  --success: #4fae4e;
+  --warning: #e69500;
+  --border: #e5e8ec;
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --shadow-menu: 0 10px 30px rgba(0, 0, 0, 0.14);
+  --shadow-bubble: 0 1px 2px rgba(16, 35, 58, 0.14);
+  --wallpaper-pattern: rgba(255, 255, 255, 0.28);
+  --wallpaper-grad-a: #d8e6f5;
+  --wallpaper-grad-b: #b8d3ee;
+  color-scheme: light;
+}
+
+/* ===== 2. Dark (Telegram Night) ===== */
+[data-theme="dark"] {
+  --bg-sidebar: #17212b;
+  --bg-main: #0e1621;
+  --bg-header: #17212b;
+  --bg-composer: #17212b;
+  --bg-input: #242f3d;
+  --bg-hover: #202b36;
+  --bg-active-chat: #2b5278;
+  --bg-active-chat-muted: #24374b;
+  --bg-modal: #17212b;
+  --bg-menu: #1e2a38;
+  --bg-bubble-in: #182533;
+  --bg-bubble-out: #2b5278;
+  --bg-bubble-system: rgba(10, 18, 28, 0.65);
+  --bg-date-pill: rgba(10, 18, 28, 0.6);
+  --bg-reaction: rgba(82, 136, 193, 0.2);
+  --bg-reaction-active: rgba(82, 136, 193, 0.42);
+  --text-primary: #f5f7fa;
+  --text-secondary: #8ea0b2;
+  --text-muted: #6c7f93;
+  --text-on-accent: #ffffff;
+  --text-active-chat: #ffffff;
+  --text-bubble-in: #f5f7fa;
+  --text-bubble-out: #f5f7fa;
+  --text-bubble-system: #dbe7f3;
+  --text-time-in: #7b8fa3;
+  --text-time-out: #9bc0e3;
+  --accent: #5288c1;
+  --accent-hover: #629ad6;
+  --accent-soft: rgba(82, 136, 193, 0.18);
+  --danger: #ec5b5b;
+  --success: #5ac467;
+  --warning: #f0ad4e;
+  --border: #232e3c;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-bubble: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --wallpaper-pattern: rgba(114, 152, 196, 0.08);
+  --wallpaper-grad-a: #0e1621;
+  --wallpaper-grad-b: #0a1019;
+  color-scheme: dark;
+}
+
+/* ===== 3. Coffee (Warm Espresso & Crema) ===== */
+[data-theme="coffee"] {
+  --bg-sidebar: #231b16;
+  --bg-main: #18120e;
+  --bg-header: #231b16;
+  --bg-composer: #231b16;
+  --bg-input: #31251e;
+  --bg-hover: #2d221b;
+  --bg-active-chat: #6d4c35;
+  --bg-active-chat-muted: #3d2c21;
+  --bg-modal: #261d17;
+  --bg-menu: #2d231c;
+  --bg-bubble-in: #2c221b;
+  --bg-bubble-out: #4d3525;
+  --bg-bubble-system: rgba(20, 14, 10, 0.68);
+  --bg-date-pill: rgba(20, 14, 10, 0.62);
+  --bg-reaction: rgba(198, 139, 89, 0.18);
+  --bg-reaction-active: rgba(198, 139, 89, 0.38);
+  --text-primary: #f5ebe0;
+  --text-secondary: #b9a491;
+  --text-muted: #8c7664;
+  --text-on-accent: #1d140e;
+  --text-active-chat: #fff8f0;
+  --text-bubble-in: #f5ebe0;
+  --text-bubble-out: #fff5ea;
+  --text-bubble-system: #ebd9c6;
+  --text-time-in: #9f8975;
+  --text-time-out: #d4b08c;
+  --accent: #c68b59;
+  --accent-hover: #d59a67;
+  --accent-soft: rgba(198, 139, 89, 0.18);
+  --danger: #e06c65;
+  --success: #8bb174;
+  --warning: #e0a458;
+  --border: #3a2c23;
+  --border-subtle: rgba(245, 235, 224, 0.07);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.52);
+  --shadow-bubble: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --wallpaper-pattern: rgba(198, 139, 89, 0.07);
+  --wallpaper-grad-a: #1a130f;
+  --wallpaper-grad-b: #130e0b;
+  color-scheme: dark;
+}
+
+/* ===== 4. Dracula ===== */
+[data-theme="dracula"] {
+  --bg-sidebar: #282a36;
+  --bg-main: #1e1f29;
+  --bg-header: #282a36;
+  --bg-composer: #282a36;
+  --bg-input: #343746;
+  --bg-hover: #323544;
+  --bg-active-chat: #6272a4;
+  --bg-active-chat-muted: #383b4e;
+  --bg-modal: #282a36;
+  --bg-menu: #303341;
+  --bg-bubble-in: #2f3241;
+  --bg-bubble-out: #44475a;
+  --bg-bubble-system: rgba(18, 19, 27, 0.72);
+  --bg-date-pill: rgba(18, 19, 27, 0.65);
+  --bg-reaction: rgba(189, 147, 249, 0.18);
+  --bg-reaction-active: rgba(189, 147, 249, 0.38);
+  --text-primary: #f8f8f2;
+  --text-secondary: #a8b2d1;
+  --text-muted: #7f89ab;
+  --text-on-accent: #1e1f29;
+  --text-active-chat: #f8f8f2;
+  --text-bubble-in: #f8f8f2;
+  --text-bubble-out: #f8f8f2;
+  --text-bubble-system: #e4e6f5;
+  --text-time-in: #8b95b5;
+  --text-time-out: #bd93f9;
+  --accent: #bd93f9;
+  --accent-hover: #cfa9ff;
+  --accent-soft: rgba(189, 147, 249, 0.16);
+  --danger: #ff5555;
+  --success: #50fa7b;
+  --warning: #ffb86c;
+  --border: #3a3d4f;
+  --border-subtle: rgba(248, 248, 242, 0.06);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-bubble: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --wallpaper-pattern: rgba(189, 147, 249, 0.07);
+  --wallpaper-grad-a: #21222c;
+  --wallpaper-grad-b: #181922;
+  color-scheme: dark;
+}
+
+/* ===== 5. Monokai ===== */
+[data-theme="monokai"] {
+  --bg-sidebar: #272822;
+  --bg-main: #1d1e19;
+  --bg-header: #272822;
+  --bg-composer: #272822;
+  --bg-input: #34352d;
+  --bg-hover: #32332c;
+  --bg-active-chat: #4e5042;
+  --bg-active-chat-muted: #393a31;
+  --bg-modal: #272822;
+  --bg-menu: #31322a;
+  --bg-bubble-in: #2f3029;
+  --bg-bubble-out: #454738;
+  --bg-bubble-system: rgba(18, 19, 15, 0.7);
+  --bg-date-pill: rgba(18, 19, 15, 0.62);
+  --bg-reaction: rgba(166, 226, 46, 0.16);
+  --bg-reaction-active: rgba(166, 226, 46, 0.34);
+  --text-primary: #f8f8f2;
+  --text-secondary: #b0aea2;
+  --text-muted: #848274;
+  --text-on-accent: #1d1e19;
+  --text-active-chat: #f8f8f2;
+  --text-bubble-in: #f8f8f2;
+  --text-bubble-out: #f8f8f2;
+  --text-bubble-system: #e7e6dc;
+  --text-time-in: #8f8d7e;
+  --text-time-out: #a6e22e;
+  --accent: #a6e22e;
+  --accent-hover: #b8f042;
+  --accent-soft: rgba(166, 226, 46, 0.14);
+  --danger: #f92672;
+  --success: #a6e22e;
+  --warning: #fd971f;
+  --border: #3d3e35;
+  --border-subtle: rgba(248, 248, 242, 0.06);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-bubble: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --wallpaper-pattern: rgba(166, 226, 46, 0.05);
+  --wallpaper-grad-a: #1e1f1a;
+  --wallpaper-grad-b: #161713;
+  color-scheme: dark;
+}
+
+/* ===== 6. Nord ===== */
+[data-theme="nord"] {
+  --bg-sidebar: #2e3440;
+  --bg-main: #242933;
+  --bg-header: #2e3440;
+  --bg-composer: #2e3440;
+  --bg-input: #3b4252;
+  --bg-hover: #363d4b;
+  --bg-active-chat: #4c566a;
+  --bg-active-chat-muted: #3b4252;
+  --bg-modal: #2e3440;
+  --bg-menu: #353c4a;
+  --bg-bubble-in: #343b49;
+  --bg-bubble-out: #434c5e;
+  --bg-bubble-system: rgba(28, 33, 42, 0.72);
+  --bg-date-pill: rgba(28, 33, 42, 0.65);
+  --bg-reaction: rgba(136, 192, 208, 0.18);
+  --bg-reaction-active: rgba(136, 192, 208, 0.36);
+  --text-primary: #eceff4;
+  --text-secondary: #a8b4c7;
+  --text-muted: #7f8c9f;
+  --text-on-accent: #1d222b;
+  --text-active-chat: #eceff4;
+  --text-bubble-in: #eceff4;
+  --text-bubble-out: #eceff4;
+  --text-bubble-system: #d8dee9;
+  --text-time-in: #8b98ac;
+  --text-time-out: #88c0d0;
+  --accent: #88c0d0;
+  --accent-hover: #97ccd9;
+  --accent-soft: rgba(136, 192, 208, 0.16);
+  --danger: #bf616a;
+  --success: #a3be8c;
+  --warning: #ebcb8b;
+  --border: #3e4656;
+  --border-subtle: rgba(236, 239, 244, 0.06);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --shadow-bubble: 0 1px 2px rgba(0, 0, 0, 0.26);
+  --wallpaper-pattern: rgba(136, 192, 208, 0.07);
+  --wallpaper-grad-a: #252b36;
+  --wallpaper-grad-b: #1e232c;
+  color-scheme: dark;
+}
+
+/* ===== 7. Midnight (Deep OLED Blue) ===== */
+[data-theme="midnight"] {
+  --bg-sidebar: #0d1117;
+  --bg-main: #05080d;
+  --bg-header: #0d1117;
+  --bg-composer: #0d1117;
+  --bg-input: #161b22;
+  --bg-hover: #141921;
+  --bg-active-chat: #1f4470;
+  --bg-active-chat-muted: #142235;
+  --bg-modal: #0f141c;
+  --bg-menu: #161b24;
+  --bg-bubble-in: #141a23;
+  --bg-bubble-out: #1b385c;
+  --bg-bubble-system: rgba(5, 8, 13, 0.78);
+  --bg-date-pill: rgba(5, 8, 13, 0.7);
+  --bg-reaction: rgba(88, 166, 255, 0.16);
+  --bg-reaction-active: rgba(88, 166, 255, 0.34);
+  --text-primary: #eef2f7;
+  --text-secondary: #8b98a8;
+  --text-muted: #5d6a7a;
+  --text-on-accent: #05080d;
+  --text-active-chat: #f0f6fc;
+  --text-bubble-in: #eef2f7;
+  --text-bubble-out: #f0f6fc;
+  --text-bubble-system: #c9d4e2;
+  --text-time-in: #6f7c8d;
+  --text-time-out: #79b8ff;
+  --accent: #58a6ff;
+  --accent-hover: #79b8ff;
+  --accent-soft: rgba(88, 166, 255, 0.16);
+  --danger: #f85149;
+  --success: #3fb950;
+  --warning: #d29922;
+  --border: #21262d;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --shadow-menu: 0 12px 36px rgba(0, 0, 0, 0.65);
+  --shadow-bubble: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --wallpaper-pattern: rgba(88, 166, 255, 0.06);
+  --wallpaper-grad-a: #060a10;
+  --wallpaper-grad-b: #020408;
+  color-scheme: dark;
+}
+
+:root {
+  --chat-font: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --chat-font-size: 16.8px;
+  --chat-preview-size: 14.8px;
+  --chat-reply-size: 13.8px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--chat-font);
+    background-color: var(--bg-sidebar);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: var(--chat-font);
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+.chat-msg-text {
+  font-size: var(--chat-font-size) !important;
+  font-family: var(--chat-font);
+  line-height: 1.44;
+}
+
+.chat-preview-text {
+  font-size: var(--chat-preview-size);
+  font-family: var(--chat-font);
+  line-height: 1.35;
+}
+
+.chat-reply-text {
+  font-size: var(--chat-reply-size);
+  font-family: var(--chat-font);
+  line-height: 1.3;
+}
+
+.kb-inline {
+  display: inline-block;
+  vertical-align: -0.35em;
+  margin: 0 0.08em;
+}
+
+.kb-jumbo {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0.1rem 0.15rem;
+  transition: transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.kb-jumbo:hover {
+  transform: scale(1.12);
+}
+
+.font-mono-num {
+  font-family: 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle geometric chat wallpaper */
+.chat-wallpaper {
+  background-color: var(--bg-main);
+  background-image:
+    radial-gradient(circle at 20px 20px, var(--wallpaper-pattern) 2px, transparent 2.5px),
+    radial-gradient(circle at 60px 60px, var(--wallpaper-pattern) 1.5px, transparent 2px),
+    linear-gradient(135deg, var(--wallpaper-grad-a) 0%, var(--wallpaper-grad-b) 100%);
+  background-size: 80px 80px, 80px 80px, 100% 100%;
+}
+
+[data-wallpaper="off"] .chat-wallpaper {
+  background-image: none;
+  background-color: var(--bg-main);
+}
+
+/* Refined thin scrollbars */
+.chat-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.chat-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  border-radius: 999px;
+}
+.chat-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+/* Mobile safe area helpers */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+.pt-safe {
+  padding-top: max(0px, env(safe-area-inset-top));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Crisp popover entrance */
+@keyframes chatPop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.animate-chat-pop {
+  animation: chatPop 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes msgIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-msg-in {
+  animation: msgIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes recPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+.animate-rec-pulse {
+  animation: recPulse 1.1s ease-in-out infinite;
+}

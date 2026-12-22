@@ -1,0 +1,41 @@
+services:
+  chat:
+    build: .
+    image: chat-messenger:latest
+    container_name: chat
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/data
+      - TZ=${TZ:-Europe/Moscow}
+      # UID/GID владельца папки /volume1/docker/chat/data (проверить командой `id` в SSH; обычно 1026:100 или 1000:1000)
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      # Секрет для шифрования 2FA и подписи ссылок (задайте постоянное значение: openssl rand -hex 32)
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - SESSION_TTL_DAYS=${SESSION_TTL_DAYS:-30}
+      # Опционально: фиксированный админ (если оставить пустым — создание через веб-интерфейс при первом запуске)
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-50}
+      # Для входа по отпечатку (Passkey/WebAuthn) через Reverse Proxy Synology HTTPS:
+      - RP_NAME=Chat
+      - RP_ID=${RP_ID:-}
+      - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+    volumes:
+      - /volume1/docker/chat/data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,37 @@
+services:
+  chat:
+    build: .
+    image: chat-messenger:latest
+    container_name: chat
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/data
+      - TZ=${TZ:-Europe/Moscow}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - SESSION_TTL_DAYS=${SESSION_TTL_DAYS:-30}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-50}
+      - RP_NAME=Chat
+      - RP_ID=${RP_ID:-}
+      - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

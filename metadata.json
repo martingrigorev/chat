@@ -1,0 +1,6 @@
+{
+  "name": "Chat",
+  "description": "Быстрый мессенджер в стиле Telegram с SQLite, голосовыми и видеосообщениями, темами оформления, Docker/Synology, PWA, Android APK и Windows клиентом.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

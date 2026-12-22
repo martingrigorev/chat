@@ -1,0 +1,14 @@
+node_modules
+dist
+dev-dist
+data
+.git
+.env
+.env.local
+.env.synology
+android-app/android
+android-app/node_modules
+windows-app/node_modules
+windows-app/dist
+windows-app/release
+*.log
