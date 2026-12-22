@@ -1,10 +1,42 @@
 const SERVER_URL_KEY = 'chat_server_url';
 const AUTH_TOKEN_KEY = 'chat_auth_token';
 
+interface CapacitorHttpResponse {
+  status: number;
+  data: unknown;
+  headers: Record<string, string>;
+  url: string;
+}
+
+interface CapacitorWindow extends Window {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      CapacitorHttp?: {
+        request: (opts: {
+          url: string;
+          method: string;
+          headers?: Record<string, string>;
+          data?: unknown;
+          responseType?: 'json' | 'text' | 'arraybuffer' | 'blob' | 'document';
+          connectTimeout?: number;
+          readTimeout?: number;
+        }) => Promise<CapacitorHttpResponse>;
+      };
+    };
+  };
+}
+
+function getNativeHttp() {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as CapacitorWindow).Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  return cap.Plugins?.CapacitorHttp ?? null;
+}
+
 export function normalizeServerUrl(raw: string): string {
   let clean = raw.trim();
   if (!clean) return '';
-  // Remove whitespace inside URL and trailing slashes
   clean = clean.replace(/\s+/g, '');
   if (!/^https?:\/\//i.test(clean)) {
     const isLocalHost =
@@ -29,7 +61,6 @@ let serverBaseUrl: string = (() => {
 
 let authTokenInMemory: string | null = (() => {
   try {
-    // Restore persisted Bearer token when connecting to a remote server (e.g. Android APK)
     if (serverBaseUrl) {
       return localStorage.getItem(AUTH_TOKEN_KEY);
     }
@@ -104,8 +135,18 @@ export class ApiError extends Error {
   }
 }
 
-function buildNetworkErrorMessage(targetUrl: string): string {
-  return `Нет соединения с сервером (${targetUrl}). Проверьте интернет/VPN, SSL-сертификат и доступность домена.`;
+function buildNetworkErrorMessage(targetUrl: string, detail?: string): string {
+  const suffix = detail ? ` [${detail}]` : '';
+  return `Нет соединения с сервером (${targetUrl})${suffix}. Проверьте интернет/VPN, SSL-сертификат и доступность домена.`;
+}
+
+function parseMaybeJson(data: unknown): unknown {
+  if (typeof data !== 'string') return data;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return data;
+  }
 }
 
 export async function testServerConnection(
@@ -113,11 +154,40 @@ export async function testServerConnection(
 ): Promise<{ ok: boolean; normalizedUrl: string; error?: string }> {
   const normalizedUrl = normalizeServerUrl(rawUrl);
   const checkUrl = normalizedUrl ? `${normalizedUrl}/api/health` : '/api/health';
+
+  // Use native Android HTTP inside Capacitor APK to bypass WebView CORS/OPTIONS restrictions
+  const nativeHttp = normalizedUrl ? getNativeHttp() : null;
+  if (nativeHttp) {
+    try {
+      const res = await nativeHttp.request({
+        url: checkUrl,
+        method: 'GET',
+        responseType: 'json',
+        connectTimeout: 8000,
+        readTimeout: 8000,
+      });
+      if (res.status < 200 || res.status >= 300) {
+        return {
+          ok: false,
+          normalizedUrl,
+          error: `Сервер ответил ошибкой (${res.status})`,
+        };
+      }
+      return { ok: true, normalizedUrl };
+    } catch (err) {
+      const detail = (err as Error)?.message || '';
+      return {
+        ok: false,
+        normalizedUrl,
+        error: buildNetworkErrorMessage(normalizedUrl, detail),
+      };
+    }
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
 
   try {
-    // Simple CORS request (no custom headers, no cookies) so reverse proxies don't block OPTIONS preflight
     const res = await fetch(checkUrl, {
       method: 'GET',
       signal: controller.signal,
@@ -141,7 +211,6 @@ export async function testServerConnection(
         error: `Таймаут подключения (${normalizedUrl || window.location.origin})`,
       };
     }
-    // Probe reachability without CORS to distinguish CORS/outdated server vs unreachable host
     if (normalizedUrl) {
       const probeCtrl = new AbortController();
       const probeTimer = setTimeout(() => probeCtrl.abort(), 5000);
@@ -177,6 +246,7 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
   const headers = new Headers(options.headers || {});
   if (authTokenInMemory) {
     headers.set('Authorization', `Bearer ${authTokenInMemory}`);
@@ -186,16 +256,83 @@ export async function apiFetch<T = unknown>(
   }
 
   const targetUrl = resolveApiUrl(path);
+
+  // Use native Android HTTP inside Capacitor APK for remote non-FormData API calls
+  // so login/chats/messages never fail due to WebView CORS/OPTIONS preflight blocking.
+  const nativeHttp = serverBaseUrl && !(options.body instanceof FormData) ? getNativeHttp() : null;
+  if (nativeHttp) {
+    const headerRecord: Record<string, string> = {};
+    headers.forEach((value, key) => {
+      headerRecord[key] = value;
+    });
+
+    let nativeData: unknown = undefined;
+    if (options.body != null && method !== 'GET' && method !== 'HEAD') {
+      if (typeof options.body === 'string') {
+        const ct = headers.get('Content-Type') || '';
+        nativeData = ct.includes('application/json') ? parseMaybeJson(options.body) : options.body;
+      } else {
+        nativeData = options.body;
+      }
+    }
+
+    let res: CapacitorHttpResponse;
+    try {
+      res = await nativeHttp.request({
+        url: targetUrl,
+        method,
+        headers: headerRecord,
+        ...(nativeData !== undefined ? { data: nativeData } : {}),
+        responseType: 'json',
+        connectTimeout: 10000,
+        readTimeout: 15000,
+      });
+    } catch (err) {
+      const detail = (err as Error)?.message || '';
+      throw new ApiError(buildNetworkErrorMessage(serverBaseUrl, detail), 0);
+    }
+
+    const data = parseMaybeJson(res.data);
+    if (res.status < 200 || res.status >= 300) {
+      const message =
+        typeof data === 'object' && data && 'error' in data
+          ? String((data as { error: string }).error)
+          : `Ошибка запроса (${res.status})`;
+      throw new ApiError(message, res.status);
+    }
+    return data as T;
+  }
+
   let res: Response;
   try {
     res = await fetch(targetUrl, {
       ...options,
+      method,
       headers,
-      // Remote APK/desktop clients authenticate via persisted Bearer token (avoids credentialed CORS blocks)
       credentials: serverBaseUrl ? 'omit' : 'include',
     });
   } catch (err) {
     if (err instanceof TypeError || /failed to fetch|network/i.test((err as Error)?.message || '')) {
+      if (serverBaseUrl) {
+        const probeCtrl = new AbortController();
+        const probeTimer = setTimeout(() => probeCtrl.abort(), 4000);
+        try {
+          await fetch(`${serverBaseUrl}/api/health`, {
+            method: 'GET',
+            mode: 'no-cors',
+            signal: probeCtrl.signal,
+            cache: 'no-store',
+          });
+          throw new ApiError(
+            `Сервер доступен, но браузер/WebView блокирует ${method}-запрос (CORS/OPTIONS). Обновите контейнер на Synology и пересоберите APK.`,
+            0
+          );
+        } catch (probeErr) {
+          if (probeErr instanceof ApiError) throw probeErr;
+        } finally {
+          clearTimeout(probeTimer);
+        }
+      }
       throw new ApiError(buildNetworkErrorMessage(serverBaseUrl || window.location.origin), 0);
     }
     throw err;
