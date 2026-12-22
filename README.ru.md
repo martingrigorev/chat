@@ -102,8 +102,7 @@ docker compose up -d --build
 
 ## Сборка клиентов (GitHub Actions)
 
-- **Android APK (Capacitor)** — [`.github/workflows/build-android-apk.yml`](./.github/workflows/build-android-apk.yml) (`android-app/`).
-- **Windows Desktop (Electron)** — [`.github/workflows/build-windows.yml`](./.github/workflows/build-windows.yml) (`windows-app/`), трей и системные уведомления.
+- **Android APK (Capacitor) и Windows Desktop (Electron)** — [`.github/workflows/build-and-release.yml`](./.github/workflows/build-and-release.yml) (`android-app/`, `windows-app/`). Обе сборки запускаются параллельно и автоматически публикуются в GitHub Releases.
 
 ---
 

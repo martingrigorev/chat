@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build & Release (Windows + Android)
 
 on:
   push:
@@ -6,11 +6,51 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: build-and-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-apk:
+  build-windows:
+    name: Build Windows App
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Generate Windows icons (.ico & .png)
+        run: node scripts/generate-icons.mjs
+
+      - name: Install Windows Electron dependencies
+        working-directory: windows-app
+        run: npm install --legacy-peer-deps
+
+      - name: Build Windows Installer & Portable EXE
+        working-directory: windows-app
+        run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Upload Windows EXE Artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: Chat-Windows-App
+          path: |
+            windows-app/dist/*.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout repository
@@ -133,10 +173,68 @@ jobs:
             android-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Attach APK to GitHub Release on tag push
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-android]
+    if: ${{ !cancelled() && (needs.build-windows.result == 'success' || needs.build-android.result == 'success') }}
+
+    steps:
+      - name: Checkout repository (for release tag)
+        uses: actions/checkout@v5
+
+      - name: Download built Windows & Android artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: Chat-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Collect release binaries
+        run: |
+          mkdir -p release-files
+          find release-assets -type f \( -name '*.exe' -o -name '*.apk' \) -exec cp -f {} release-files/ \;
+          ls -lh release-files/
+          COUNT=$(find release-files -type f | wc -l)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "ERROR: No .exe or .apk files found to publish."
+            exit 1
+          fi
+
+      - name: Prepare release tag and notes
+        id: meta
+        env:
+          WIN_RESULT: ${{ needs.build-windows.result }}
+          ANDROID_RESULT: ${{ needs.build-android.result }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+            NAME="Chat $GITHUB_REF_NAME"
+          else
+            TAG="latest"
+            NAME="Chat Latest"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$TAG" "$GITHUB_SHA"
+            git push -f origin "$TAG"
+          fi
+          {
+            echo "tag=$TAG"
+            echo "name=$NAME"
+            echo "body<<EOF"
+            echo "Automated build from commit \`$SHORT_SHA\`."
+            echo ""
+            echo "- Windows EXE: \`$WIN_RESULT\`"
+            echo "- Android APK: \`$ANDROID_RESULT\`"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish Release with Windows & Android binaries
         uses: softprops/action-gh-release@v3
         with:
-          files: |
-            android-app/android/app/build/outputs/apk/debug/app-debug.apk
-            android-app/android/app/build/outputs/apk/release/app-release.apk
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.name }}
+          body: ${{ steps.meta.outputs.body }}
+          make_latest: 'true'
+          files: release-files/*

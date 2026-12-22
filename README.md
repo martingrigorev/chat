@@ -102,8 +102,7 @@ The server listens on `http://localhost:3000`. Health check endpoint: `GET /api/
 
 ## Client Builds (GitHub Actions)
 
-- **Android APK (Capacitor)** — [`.github/workflows/build-android-apk.yml`](./.github/workflows/build-android-apk.yml) (`android-app/`).
-- **Windows Desktop (Electron)** — [`.github/workflows/build-windows.yml`](./.github/workflows/build-windows.yml) (`windows-app/`), includes system tray & native OS notifications.
+- **Android APK (Capacitor) & Windows Desktop (Electron)** — [`.github/workflows/build-and-release.yml`](./.github/workflows/build-and-release.yml) (`android-app/`, `windows-app/`). Both builds run in parallel and are automatically published to GitHub Releases.
 
 ---
 

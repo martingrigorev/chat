@@ -102,8 +102,7 @@ La aplicación estará disponible en `http://localhost:3000`. Verificación de e
 
 ## Compilación de clientes (GitHub Actions)
 
-- **Android APK (Capacitor)** — [`.github/workflows/build-android-apk.yml`](./.github/workflows/build-android-apk.yml) (`android-app/`).
-- **Windows Desktop (Electron)** — [`.github/workflows/build-windows.yml`](./.github/workflows/build-windows.yml) (`windows-app/`), incluye bandeja del sistema y notificaciones nativas.
+- **Android APK (Capacitor) y Windows Desktop (Electron)** — [`.github/workflows/build-and-release.yml`](./.github/workflows/build-and-release.yml) (`android-app/`, `windows-app/`). Ambas compilaciones se ejecutan en paralelo y se publican automáticamente en GitHub Releases.
 
 ---
 
