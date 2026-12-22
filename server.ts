@@ -2340,7 +2340,22 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
 // ---------- HTTP + WebSocket Server ----------
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (req, socket, head) => {
+  try {
+    const pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
+    if (pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    } else if (process.env.ENABLE_HMR !== 'true') {
+      socket.destroy();
+    }
+  } catch {
+    socket.destroy();
+  }
+});
 
 function registerSocketUser(ws: WSClient, userId: string): void {
   if (ws.userId === userId) return;
@@ -2453,8 +2468,28 @@ async function start(): Promise<void> {
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
+    const enableHmr = process.env.ENABLE_HMR === 'true';
+    const disableHmrSocketPlugin = {
+      name: 'disable-vite-hmr-socket',
+      enforce: 'post' as const,
+      transform(code: string, id: string) {
+        if (id.replace(/\\/g, '/').includes('/vite/dist/client/client.mjs')) {
+          return code.replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket disabled in middleware mode */'
+          );
+        }
+        return null;
+      },
+    };
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: enableHmr ? [] : [disableHmrSocketPlugin],
+      server: {
+        middlewareMode: true,
+        hmr: enableHmr ? { server, path: '/__vite_hmr' } : false,
+        ws: enableHmr ? { server, path: '/__vite_hmr' } : false,
+        watch: enableHmr ? {} : null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

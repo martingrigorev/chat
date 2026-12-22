@@ -4,7 +4,6 @@ const config: CapacitorConfig = {
   appId: 'app.chat.messenger',
   appName: 'Chat',
   webDir: '../dist',
-  bundledWebRuntime: false,
   android: {
     allowMixedContent: true,
     captureInput: true,
